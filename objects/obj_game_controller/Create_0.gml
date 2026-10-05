@@ -63,6 +63,12 @@ if (_result.success) {
 	if (!instance_exists(obj_debug_controller)) {
 		instance_create_depth(0, 0, 0, obj_debug_controller);	
 	}
+	
+	// Set the game display surface
+	display_set_gui_size(960, 540);
+	surface_resize(application_surface, 960, 540);
+	application_surface_draw_enable(true);
+	gpu_set_tex_filter(false);
     
     room_goto(rm_title);
 } else {

@@ -29,7 +29,10 @@
   "resourceType":"GMObject",
   "resourceVersion":"2.0",
   "solid":false,
-  "spriteId":null,
+  "spriteId":{
+    "name":"spr_b_goose_w_front",
+    "path":"sprites/spr_b_goose_w_front/spr_b_goose_w_front.yy",
+  },
   "spriteMaskId":null,
   "visible":true,
 }
