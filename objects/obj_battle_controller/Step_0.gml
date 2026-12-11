@@ -1,42 +1,43 @@
+if (!global.player_battle) exit;
+
 switch (battle_state) {
-	
 	case eBattleState.ENTER:
 		scr_battle_enter();
 		break;
-	
+
 	case eBattleState.PLAYER_TURN:
-		scr_battle_player_turn(party_battlers);
+		scr_battle_player_turn();
 		break;
-	
+
 	case eBattleState.ENEMY_TURN:
-		scr_battle_enemy_turn(enemy_battlers);
+		scr_battle_enemy_turn();
 		break;
-		
+
 	case eBattleState.ACTION:
-		scr_battle_action();
+		scr_battle_tick_action();
 		break;
-		
+
 	case eBattleState.ANIMATION:
-		scr_battle_tick_animation();
+		scr_battle_tick_action();
 		break;
-	
+
 	case eBattleState.SUMMON:
 		scr_battle_tick_summon();
 		break;
-	
+
 	case eBattleState.ROTATE:
 		scr_battle_tick_rotation();
 		break;
-	
-	case eBattleState.WIN():
-	case eBattleState.LOSE():
+
+	case eBattleState.WIN:
+	case eBattleState.LOSE:
 		scr_battle_end();
 		break;
-	
-	case eBattleState.EXIT():
+
+	case eBattleState.EXIT:
 		scr_battle_exit();
 		break;
 }
 
-// Project all battlers to the screen space every frame regardless of state
 scr_battle_project_all();
+scr_battle_tick_battler_anims();

@@ -6,12 +6,12 @@ function scr_execute_ability(_ability_id, _user, _targets) {
 	}
 	
 	// VP cost
-	if (struct_exists(_ab, "vp_cost")) {
+	if (variable_struct_exists(_ab, "vp_cost")) {
 		_user.vp_current = max(0, _user.vp_current - _ab.vp_cost);	
 	}
 	
 	// User animation
-	if (struct_exists(_ab, "anim_user")) {
+	if (variable_struct_exists(_ab, "anim_user")) {
 		_user.anim_state = _ab.anim_user;	
 	}
 	
@@ -26,12 +26,17 @@ function scr_execute_ability(_ability_id, _user, _targets) {
 			case "sorcery":
 				var _dmg = _ab.damage_formula(_user, _t);
 				_dmg = max(0, scr_apply_element(_dmg, _ab.element, _t));
+				if (variable_struct_exists(_t, "defending") && _t.defending) {
+					_dmg = floor(_dmg * 0.5);
+					_t.defending = false;
+				}
 				_t.hp_current = max(0, _t.hp_current - _dmg);
 				_t.anim_state = (_t.hp_current <= 0) ? "down" : "hit";
 				if (_t.hp_current <= 0) _t.alive = false;
 				scr_spawn_damage_number(_t.screen_x, _t.screen_y, _dmg);
-				if (struct_exists(_ab, "status_effect")) {
-					if (random(1) < (_ab.status_chance/100)) {
+				write_to_battle_log(_user.name + " hits " + _t.name + " for " + string(_dmg) + "!");
+				if (variable_struct_exists(_ab, "status_effect")) {
+					if (random(1) < (_ab.status_chance / 100)) {
 						scr_apply_status(_t, _ab.status_effect, _ab.status_magnitude);
 						scr_spawn_status_popup(_t.screen_x, _t.screen_y, _ab.status_effect);
 					}
@@ -41,7 +46,7 @@ function scr_execute_ability(_ability_id, _user, _targets) {
 			case "heal":
 				var _heal = _ab.heal_formula(_user, _t);
 				if (_t.alive) {
-					_t.hp_current = min(_t.hp + _heal, _t.hp_max);
+					_t.hp_current = min(_t.hp_current + _heal, _t.hp_max);
 				} else {
 					_heal = 0;	
 				}
@@ -56,24 +61,18 @@ function scr_execute_ability(_ability_id, _user, _targets) {
 				break;
 			
 			case "status":
-				if (random(1) < (_ab.status_chance/100)) {
+				if (random(1) < (_ab.status_chance / 100)) {
 					scr_apply_status(_t, _ab.status_effect, _ab.status_magnitude);
 					scr_spawn_status_popup(_t.screen_x, _t.screen_y, _ab.status_effect);
 				}
 				break;
 		}
 		
-		// Impact sprite on target
-		if (struct_exists(_ab, "impact_spr") && _ab.impact_spr != noone && _ab.impact_spr != undefined) {
-			var _imp = instance_create_layer(_t.screen_x, _t.screen_y, "Battle_FX", obj_impact_display);
-			_imp.sprite_index = _ab.impact_spr;
-			_imp.image_index = 0;
-			_imp.image_speed = 1;
-		}
-		
-		// SFX
-		if (struct_exists(_ab, "sfx") && _ab.sfx != noone && _ab.sfx != undefined) {
-			obj_audio_controller.sfx_play(_ab.sfx);	
+		// SFX (guard missing assets / controller)
+		if (variable_struct_exists(_ab, "sfx") && _ab.sfx != noone && _ab.sfx != undefined) {
+			if (instance_exists(obj_audio_controller)) {
+				obj_audio_controller.sfx_play(_ab.sfx);
+			}
 		}
 	}
 }
@@ -313,8 +312,16 @@ function scr_status_tick(_target) {
 	}
 }
 
+function scr_battle_spawn_fx(_sx, _sy, _object) {
+	// Prefer ly_vfx when present; fall back to depth so missing layers never crash combat.
+	if (layer_exists("ly_vfx")) {
+		return instance_create_layer(_sx, _sy - 20, "ly_vfx", _object);
+	}
+	return instance_create_depth(_sx, _sy - 20, -200, _object);
+}
+
 function scr_spawn_damage_number(_sx, _sy, _amount) {
-	var _inst = instance_create_layer(_sx, _sy - 20, "Battle_UI", obj_battle_number);
+	var _inst = scr_battle_spawn_fx(_sx, _sy, obj_battle_number);
 	_inst.number = _amount;
 	_inst.color = c_red;
 	_inst.is_crit = false;
@@ -322,7 +329,7 @@ function scr_spawn_damage_number(_sx, _sy, _amount) {
 }
 
 function scr_spawn_heal_number(_sx, _sy, _amount) {
-	var _inst = instance_create_layer(_sx, _sy - 20, "Battle_UI", obj_battle_number);
+	var _inst = scr_battle_spawn_fx(_sx, _sy, obj_battle_number);
 	_inst.number = _amount;
 	_inst.color = c_lime;
 	_inst.is_crit = false;
@@ -330,7 +337,7 @@ function scr_spawn_heal_number(_sx, _sy, _amount) {
 }
 
 function scr_spawn_crit_number(_sx, _sy, _amount) {
-	var _inst = instance_create_layer(_sx, _sy - 20, "Battle_UI", obj_battle_number);
+	var _inst = scr_battle_spawn_fx(_sx, _sy, obj_battle_number);
 	_inst.number = _amount;
 	_inst.color = c_yellow;
 	_inst.is_crit = true;
@@ -338,7 +345,7 @@ function scr_spawn_crit_number(_sx, _sy, _amount) {
 }
 
 function scr_spawn_status_popup(_sx, _sy, _status) {
-	var _inst = instance_create_layer(_sx, _sy - 20, "Battle_UI", obj_battle_status);
+	var _inst = scr_battle_spawn_fx(_sx, _sy, obj_battle_status);
 	_inst.status = _status;
 	_inst.status_text = scr_status_display_name(_status);
 	_inst.color = scr_status_color(_status);

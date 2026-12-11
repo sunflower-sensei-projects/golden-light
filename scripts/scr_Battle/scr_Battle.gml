@@ -1,63 +1,41 @@
-function loadEnemyData(){
+/// scr_Battle
+/// Cohesive battle system: enter → command → resolve → win/lose → exit.
+/// Single source of truth: battler structs on obj_battle_controller.
+
+// ---------------------------------------------------------------------
+// Legacy enemy helpers (still used by data tooling / buffers)
+// ---------------------------------------------------------------------
+
+function loadEnemyData() {
 	var _enemyBuffer = buffer_load("enemies.json");
+	if (_enemyBuffer == -1) return -1;
 	var _string = buffer_read(_enemyBuffer, buffer_string);
 	buffer_delete(_enemyBuffer);
-	
+
 	var _data = json_parse(_string);
-	
 	var _enemies = variable_struct_get(_data, "enemies");
 	var _bosses = variable_struct_get(_data, "bosses");
-	
+
 	global.enemy_data = array_concat(_enemies, _bosses);
 	global.enemy_index = buildIndex(global.enemy_data);
-	
 	return 0;
 }
 
-function scr_char_get_stat(_type, _name, _stat) {
-	if _type == "protag" {
-		// Get the stats from the obj_party_controller
-		var _temp = isInParty(_name);
-		if _temp != false {
-			if (_stat != "strong_foe") {
-				return obj_party_controller._Party[_temp]._stat;
-			} else {
-				return false;	
-			}
-		} else {
-			return undefined;	
-		}
-	} else if _type == "enemy" {
-		var _names = struct_get_names(global.enemy_index);
-		var _i = 0;
-		if array_contains(_names, _name) {
-			_i = struct_get(global.enemy_index, _name);
-			return variable_struct_get(global.enemy_data[_i], _stat);
-		} else {
-			return undefined;	
-		}
-	}
-}
-function new_enemy(_name) constructor
-{
-	// Find the index of the item in the index struct
-	var _names = struct_get_names(global.enemy_index);
+function new_enemy(_name) constructor {
 	var _index = 0;
-	if array_contains(_names, _name)
-	{
-		_index = struct_get(global.enemy_index, _name);
+	if (variable_struct_exists(global.enemy_index, _name)) {
+		_index = global.enemy_index[$ _name];
 	}
-	
+
 	char_name = _name;
 	actor_type = "enemy";
-	
+
 	char_hp_max = variable_struct_get(global.enemy_data[_index], "enemy_hp");
 	char_hp_current = char_hp_max;
 	char_vp_max = variable_struct_get(global.enemy_data[_index], "enemy_vp");
 	char_vp_current = char_vp_max;
-	
+
 	statuses = {};
-	
 	char_level = 0;
 	char_exp = 0;
 	char_class = undefined;
@@ -75,299 +53,276 @@ function new_enemy(_name) constructor
 	ele_water_res = variable_struct_get(global.enemy_data[_index], "enemy_ele_water_res");
 	ele_wind_pow = variable_struct_get(global.enemy_data[_index], "enemy_ele_wind_pow");
 	ele_wind_res = variable_struct_get(global.enemy_data[_index], "enemy_ele_wind_res");
-	
-	faefolk = variable_struct_get(global.enemy_data[_index], "enemy_faefolk");
-	inventory = variable_struct_get(global.enemy_data[_index], "enemy_items");
+
 	skills = variable_struct_get(global.enemy_data[_index], "enemy_skills");
-	eq_helm = undefined;
-	eq_shirt = undefined;
-	eq_armor = undefined;
-	eq_shield = undefined;
-	eq_boots = undefined;
-	eq_acc1 = undefined;
-	eq_acc2 = undefined;
-	eq_misc = undefined;
-	eq_weapon = undefined;
-	
-	status_resist = variable_struct_get(global.enemy_data[_index], "status_resist");
-	strong_foe = variable_struct_get(global.enemy_data[_index], "strong_foe");
 	enemy_ai = variable_struct_get(global.enemy_data[_index], "enemy_ai");
-	creature_type = variable_struct_get(global.enemy_data[_index], "creature_type");
-	
-	// Check to see if the enemy entity has a single sprite or a list of different sprites
-	if variable_struct_exists(global.enemy_data[_index], "enemy_sprite") {
+	creature_type = variable_struct_exists(global.enemy_data[_index], "creature_type")
+		? variable_struct_get(global.enemy_data[_index], "creature_type")
+		: "beast";
+	status_resist = variable_struct_exists(global.enemy_data[_index], "status_resist")
+		? variable_struct_get(global.enemy_data[_index], "status_resist")
+		: {};
+	strong_foe = variable_struct_exists(global.enemy_data[_index], "strong_foe")
+		? variable_struct_get(global.enemy_data[_index], "strong_foe")
+		: false;
+
+	if (variable_struct_exists(global.enemy_data[_index], "enemy_sprite")) {
 		standing_spr = asset_get_index(variable_struct_get(global.enemy_data[_index], "enemy_sprite"));
-		attack_sprite1 = standing_spr;
-		attack_sprite2 = standing_spr;
-		hurt_sprite = standing_spr;
-		cast_sprite = standing_spr;
 		enemy_type = "regular";
-	}
-	else {
+	} else {
 		standing_spr = asset_get_index(variable_struct_get(global.enemy_data[_index], "enemy_standing_sprite"));
-		attack_sprite1 = asset_get_index(variable_struct_get(global.enemy_data[_index], "enemy_attack_sprite1"));
-		attack_sprite2 = asset_get_index(variable_struct_get(global.enemy_data[_index], "enemy_attack_sprite2"));
-		hurt_sprite = asset_get_index(variable_struct_get(global.enemy_data[_index], "enemy_hurt_sprite"));
-		cast_sprite = asset_get_index(variable_struct_get(global.enemy_data[_index], "enemy_cast_sprite"));
 		enemy_type = "boss";
 	}
-}
-
-function add_enemy_to_buffer(_name) {
-	// Adds an enemy to the next battle's enemy buffer
-	// First, check to see if the name is in the enemy index
-	var _names = struct_get_names(global.enemy_index);
-	var _index = 0;
-	
-	if array_contains(_names, _name) {
-		_index = struct_get(global.enemy_index, _name);
-	}
-	
-	// Get the enemy data to send to the buffer
-	var enemy_data = new new_enemy(_name);
-	array_push(global.enemy_buffer, enemy_data);
-}
-
-function battle_transition(_x, _y) {
-	// Pause the game
-	if global.paused == false {
-		global.paused = true;
-	}
-	
-	// Spawn the battle transition object on the x,y coordinates
-	instance_create_depth(_x, _y, -100, obj_battle_transition);
-}
-
-function attack_animation(_battleActor, _targetx, _targety) {
-	_battleActor.sprite_index = _battleActor.attack_sprite;
-	_battleActor._targetx = _targetx;
-	_battleActor._targety = _targety;
-	show_debug_message("Target x,y: "+string(_targetx)+","+string(_targety));
-	var _dist = point_distance(_battleActor.x, _battleActor.y, _targetx, _targety);
-	show_debug_message("Distance: "+string(_dist));
-	
-	var max_jump_height = 75;  //displacement in pixels
-	var jump_time = 25;        //in frames
-	
-	_battleActor.hsp = _dist/jump_time;
-	show_debug_message("hsp: "+string(_dist/jump_time));
-	_battleActor.vsp = -10;
-	show_debug_message("vsp: "+string(-8));
-	
-	//calculations
-	var jump_to_peak_time = jump_time / 2;
-	var jumpsp = max_jump_height / ( (jump_to_peak_time + 1) / 2);
-	_battleActor.grav = jumpsp / jump_to_peak_time;
-	show_debug_message("grav: "+string(jumpsp/jump_to_peak_time));
-	
-	_battleActor.attack = true;
-	
-	return 0;
-}
-
-function action_attack(_attackActor, _targetActor, _attacker, _defender) {
-	// This will go through the whole routine of the attacker attacking the target, animation, damage calc, and message print
-	// _attacker and _defender are the actual instantiated objects which contain the associated data
-	
-	// First up, write "[_attacker name] attacks!" to the battle log
-	var attacker_name = getActorName(_attacker);
-	write_to_battle_log(string(attacker_name)+" attacks!");
-	
-	// Then, attack animation
-	attack_animation(_attackActor, _targetActor.x, _targetActor.y);
-	
-	// Then, damage calculations
-	var damage_dealt = 0;
-	var _attName = "";
-	if _defender.actor_type == "enemy" {
-		if _attacker.actor_type == "enemy" {
-			// One enemy attacking another (due to confusion or something)
-			damage_dealt = _attacker.attack - _defender.defense;
-			_defender.enemy_hp -= damage_dealt;
-			_attName = _attacker.enemy_name;
-		}
-		else if _attacker.actor_type == "protag" {
-			// A party member attacking an enemy
-			damage_dealt = _attacker.attack - _defender.defense;
-			_defender.enemy_hp -= damage_dealt;
-			_attName = _attacker.char_name;
-		}
-	}
-	else if _defender.actor_type == "protag" {
-		if _attacker.actor_type == "enemy" {
-			// An enemy attacking a party member
-			damage_dealt = _attacker.attack - _defender.defense;
-			_defender.char_hp_current -= damage_dealt;
-			_attName = _attacker.enemy_name;
-		}
-		else if _attacker.actor_type == "protag" {
-			// A party member attacking another party member
-			damage_dealt = _attacker.attack - _defender.defense;
-			_defender.char_hp_current -= damage_dealt;
-			_attName = _attacker.char_name;
-		}
-	}
-	
-	// Then, print the resulting message to the battle log
-	write_to_battle_log(string(_attName)+" deals "+string(damage_dealt)+" damage!");
-}
-
-function battle_actor_hurt(_battleActor, _intensity) {
-	// Controls how the attacked actor gets knocked back
-	
-	// Check to see what sprite to use for getting hurt, then switch to that
-	_battleActor.sprite_index = _battleActor.hurt_sprite;
-	_battleActor.image_index = 0;
-	
-	// Flash the sprite white
-	_battleActor.sprite_flash_timer = 5;
-	
-	// Now get knocked back by the intensity
-	_battleActor._targetx = _battleActor.x - _intensity;
-	_battleActor._targety = _battleActor.y;
-	
-	_battleActor.hsp = _intensity/5;
-
-	_battleActor.hurt = true;
-}
-
-function battle_actor_return(_actor) {
-	// Moves the actor to its origin point
-	_actor.x = _actor.xOrigin;
-	_actor.y = _actor.yOrigin;
-	_actor.hsp = 0;
-	_actor.vsp = 0;
-	_actor.jump = false;
-	_actor.grav = 0;
-	
-	_actor.sprite_index = _actor.standing_sprite;
-}
-
-function battle_actors_return() {
-	// Returns all actors to their default locations and resets their animations to standing default
-	var allBuffer = array_concat(obj_battle_controller.enemy_actor_buffer, obj_battle_controller.protag_actor_buffer);
-	var buffLen = array_length(allBuffer);
-	var _actor = 0;
-	
-	for(var _i = 0; _i < buffLen; _i++) {
-		_actor = allBuffer[_i];
-		battle_actor_return(_actor);
-	}
+	if (standing_spr < 0) standing_spr = spr_b_ERROR;
 }
 
 function write_to_battle_log(_text) {
 	show_debug_message(_text);
 	array_push(global.battle_log_buffer, _text);
-	
-	if instance_exists(obj_battle_log) == false {
-		instance_create_depth(0,0,-100,obj_battle_log);
+	var _mgr = obj_battle_controller;
+	if (instance_exists(_mgr)) {
+		_mgr.menu_message = _text;
+		_mgr.message_waiting = true;
 	}
 }
 
-function end_battle() {
-	// This function cleans up the battle room and resets all the battle controller stuff
-	show_debug_message("Running end_battle script!");
-	instance_destroy(obj_battle_log);
-	instance_destroy(obj_battle_actor);
-	instance_destroy(obj_battle_protag);
-	instance_destroy(obj_battle_enemy);
-	instance_destroy(obj_menu_battle);
-	instance_destroy(obj_menu_battle_status);
-	global.player_battle = false;
-	global.enemy_buffer = [];
-	room = global.last_room;
-	global.resetPlayer = true;
-	global.paused = false;
-	
-	return 0;
+function scr_battle_confirm_pressed() {
+	return keyboard_check_pressed(ord("Z")) || keyboard_check_pressed(vk_enter);
 }
 
+// ---------------------------------------------------------------------
+// Encounter + sprites
+// ---------------------------------------------------------------------
+
+function scr_get_encounter_enemies(_encounter_id) {
+	switch (_encounter_id) {
+		case "test":
+			return ["Test Enemy"];
+		case "test_duo":
+			return ["Test Enemy", "Test Enemy"];
+		case "test_deadly":
+			// High-attack foe for exercising the LOSE path quickly
+			return ["Test Enemy"];
+		default:
+			show_debug_message("scr_get_encounter_enemies: unknown id '" + string(_encounter_id) + "', using test");
+			return ["Test Enemy"];
+	}
+}
+
+function scr_char_get_battle_sprite(_name, _is_party) {
+	if (_is_party) {
+		if (instance_exists(obj_party_controller)
+			&& variable_struct_exists(obj_party_controller.char_sprites, _name)) {
+			var _set = obj_party_controller.char_sprites[$ _name];
+			if (variable_struct_exists(_set, "idle") && _set.idle != -1) return _set.idle;
+		}
+		var _guess = asset_get_index("spr_" + string_lower(_name) + "_stand");
+		if (_guess != -1) return _guess;
+		return spr_b_ERROR;
+	}
+
+	if (!variable_struct_exists(global.enemy_index, _name)) return spr_b_ERROR;
+	var _idx = global.enemy_index[$ _name];
+	var _edata = global.enemy_data[_idx];
+	var _spr_name = "";
+	if (variable_struct_exists(_edata, "enemy_sprite")) {
+		_spr_name = _edata.enemy_sprite;
+	} else if (variable_struct_exists(_edata, "enemy_standing_sprite")) {
+		_spr_name = _edata.enemy_standing_sprite;
+	}
+	var _spr = asset_get_index(_spr_name);
+	if (_spr < 0) return spr_b_ERROR;
+	return _spr;
+}
+
+// ---------------------------------------------------------------------
+// Battler construction (one schema for party + enemy)
+// ---------------------------------------------------------------------
+
 function scr_make_battler(_name, _is_party, _slot_index) {
-	var _slot = _is_party
-		? obj_battle_controller.party_slots[_slot_index]
-		: obj_battle_controller.enemy_slots[_slot_index];
-	var _type = _is_party ? "protag" : "enemy";
+	var _mgr = obj_battle_controller;
+	var _slot = _is_party ? _mgr.party_slots[_slot_index] : _mgr.enemy_slots[_slot_index];
+
+	var _hp_max = 1;
+	var _hp_cur = 1;
+	var _vp_max = 0;
+	var _vp_cur = 0;
+	var _atk = 1;
+	var _def = 1;
+	var _agi = 1;
+	var _luk = 1;
+	var _ele_ep = 0;
+	var _ele_fp = 0;
+	var _ele_wp = 0;
+	var _ele_np = 0;
+	var _ele_er = 0;
+	var _ele_fr = 0;
+	var _ele_wr = 0;
+	var _ele_nr = 0;
+	var _status_resist = {};
+	var _strong_foe = false;
+	var _creature = "human";
+	var _party_ref = undefined;
+
+	if (_is_party) {
+		var _pi = isInParty(_name);
+		if (_pi < 0) {
+			show_debug_message("scr_make_battler: party member '" + _name + "' not found");
+		} else {
+			var _c = obj_party_controller._Party[_pi];
+			_party_ref = _c;
+			_hp_max = _c.char_hp_max;
+			_hp_cur = _c.char_hp_current;
+			_vp_max = _c.char_vp_max;
+			_vp_cur = _c.char_vp_current;
+			_atk = _c.attack;
+			_def = _c.defense;
+			_agi = _c.agility;
+			_luk = _c.luck;
+			_ele_ep = _c.ele_earth_pow;
+			_ele_fp = _c.ele_fire_pow;
+			_ele_wp = _c.ele_water_pow;
+			_ele_np = _c.ele_wind_pow;
+			_ele_er = _c.ele_earth_res;
+			_ele_fr = _c.ele_fire_res;
+			_ele_wr = _c.ele_water_res;
+			_ele_nr = _c.ele_wind_res;
+			_status_resist = is_struct(_c.status_resist) ? _c.status_resist : {};
+			_creature = variable_struct_exists(_c, "creature_type") ? _c.creature_type : "human";
+		}
+	} else {
+		if (!variable_struct_exists(global.enemy_index, _name)) {
+			show_debug_message("scr_make_battler: enemy '" + _name + "' not found");
+		} else {
+			var _ei = global.enemy_index[$ _name];
+			var _e = global.enemy_data[_ei];
+			_hp_max = _e.enemy_hp;
+			_hp_cur = _e.enemy_hp;
+			_vp_max = _e.enemy_vp;
+			_vp_cur = _e.enemy_vp;
+			_atk = _e.enemy_attack;
+			_def = _e.enemy_defense;
+			_agi = _e.enemy_agility;
+			_luk = _e.enemy_luck;
+			_ele_ep = _e.enemy_ele_earth_pow;
+			_ele_fp = _e.enemy_ele_fire_pow;
+			_ele_wp = _e.enemy_ele_water_pow;
+			_ele_np = _e.enemy_ele_wind_pow;
+			_ele_er = _e.enemy_ele_earth_res;
+			_ele_fr = _e.enemy_ele_fire_res;
+			_ele_wr = _e.enemy_ele_water_res;
+			_ele_nr = _e.enemy_ele_wind_res;
+			_status_resist = variable_struct_exists(_e, "status_resist") ? _e.status_resist : {};
+			_strong_foe = variable_struct_exists(_e, "strong_foe") ? _e.strong_foe : false;
+			_creature = variable_struct_exists(_e, "creature_type") ? _e.creature_type : "beast";
+		}
+	}
 
 	return {
-		// identity
-		name  : _name,
-		is_party : _is_party,
-		
-		// floor position
-		floor_x : _slot.fx,
-		floor_z : _slot.fz,
-		
-		// screen position
-		screen_x : 0,
-		screen_y : 0,
-		depth    : 0,
-		
-		// stats
-		hp_current            : scr_char_get_stat(_type, _name, "char_hp_current"),
-		hp_max                : scr_char_get_stat(_type, _name, "char_hp_max"),
-		vp_current            : scr_char_get_stat(_type, _name, "char_vp_current"),
-		vp_max                : scr_char_get_stat(_type, _name, "char_vp_max"),
-		attack_orig           : scr_char_get_stat(_type, _name, "attack"),
-		attack_current        : scr_char_get_stat(_type, _name, "attack"),
-		defense_orig          : scr_char_get_stat(_type, _name, "defense"),
-		defense_current       : scr_char_get_stat(_type, _name, "defense"),
-		agility_orig          : scr_char_get_stat(_type, _name, "agility"),
-		agility_current       : scr_char_get_stat(_type, _name, "agility"),
-		luck_orig             : scr_char_get_stat(_type, _name, "luck"),
-		luck_current          : scr_char_get_stat(_type, _name, "luck"),
-		ele_power_earth_orig  : scr_char_get_stat(_type, _name, "ele_earth_pow"),
-		ele_power_fire_orig   : scr_char_get_stat(_type, _name, "ele_fire_pow"),
-		ele_power_water_orig  : scr_char_get_stat(_type, _name, "ele_water_pow"),
-		ele_power_wind_orig   : scr_char_get_stat(_type, _name, "ele_wind_pow"),
-		ele_resist_earth_orig : scr_char_get_stat(_type, _name, "ele_earth_res"),
-		ele_resist_fire_orig  : scr_char_get_stat(_type, _name, "ele_fire_res"),
-		ele_resist_water_orig : scr_char_get_stat(_type, _name, "ele_water_res"),
-		ele_resist_wind_orig  : scr_char_get_stat(_type, _name, "ele_wind_res"),
-		ele_power_earth       : scr_char_get_stat(_type, _name, "ele_earth_pow"),
-		ele_power_fire        : scr_char_get_stat(_type, _name, "ele_fire_pow"),
-		ele_power_water       : scr_char_get_stat(_type, _name, "ele_water_pow"),
-		ele_power_wind        : scr_char_get_stat(_type, _name, "ele_wind_pow"),
-		ele_resist_earth      : scr_char_get_stat(_type, _name, "ele_earth_res"),
-		ele_resist_fire       : scr_char_get_stat(_type, _name, "ele_fire_res"),
-		ele_resist_water      : scr_char_get_stat(_type, _name, "ele_water_res"),
-		ele_resist_wind       : scr_char_get_stat(_type, _name, "ele_wind_res"),
-		
-		status_resist : scr_char_get_stat(_type, _name, "status_resist"),
-		strong_foe : scr_char_get_stat(_type, _name, "strong_foe"),
-		creature_type : scr_char_get_stat(_type, _name, "creature_type"),
-		
-		// Stat buffs/debuffs
+		name: _name,
+		is_party: _is_party,
+		party_ref: _party_ref,
+
+		floor_x: _slot.fx,
+		floor_z: _slot.fz,
+		screen_x: 0,
+		screen_y: 0,
+		depth: 0,
+
+		hp_current: _hp_cur,
+		hp_max: _hp_max,
+		vp_current: _vp_cur,
+		vp_max: _vp_max,
+
+		attack_orig: _atk,
+		attack_current: _atk,
+		defense_orig: _def,
+		defense_current: _def,
+		agility_orig: _agi,
+		agility_current: _agi,
+		luck_orig: _luk,
+		luck_current: _luk,
+
+		ele_power_earth: _ele_ep,
+		ele_power_fire: _ele_fp,
+		ele_power_water: _ele_wp,
+		ele_power_wind: _ele_np,
+		ele_resist_earth: _ele_er,
+		ele_resist_fire: _ele_fr,
+		ele_resist_water: _ele_wr,
+		ele_resist_wind: _ele_nr,
+
+		status_resist: _status_resist,
+		strong_foe: _strong_foe,
+		creature_type: _creature,
+		statuses: {},
+
 		attack_stage: 0,
 		defense_stage: 0,
 		agility_stage: 0,
 		luck_stage: 0,
-		accuracy_stage: 0,
-		evasion_stage: 0,
-		ele_power_earth_stage: 0,
-		ele_resist_earth_stage: 0,
-		ele_power_fire_stage: 0,
-		ele_resist_fire_stage: 0,
-		ele_power_water_stage: 0,
-		ele_resist_water_stage: 0,
-		ele_power_wind_stage: 0,
-		ele_resist_wind_stage: 0,
-		
-		// Whether or not the battler is alive
-		alive      : true,
-		
-		// Sprite state
-		sprite : scr_char_get_battle_sprite(_name),
-		anim_state : "idle", // "idle", "attack", "cast", "hurt", "down"
+
+		alive: _hp_cur > 0,
+		defending: false,
+
+		sprite: scr_char_get_battle_sprite(_name, _is_party),
+		anim_state: "idle",
 		image_index: 0,
 		image_speed: 0.15,
-		
-		//action queue for this battler's turn
+
 		action: undefined
 	};
 }
 
+function scr_battle_living(_list) {
+	var _out = [];
+	for (var i = 0; i < array_length(_list); i++) {
+		if (_list[i].alive) array_push(_out, _list[i]);
+	}
+	return _out;
+}
+
+function scr_battle_first_living_index(_list) {
+	for (var i = 0; i < array_length(_list); i++) {
+		if (_list[i].alive) return i;
+	}
+	return -1;
+}
+
+function scr_battle_next_living_index(_list, _from) {
+	for (var i = _from; i < array_length(_list); i++) {
+		if (_list[i].alive) return i;
+	}
+	return -1;
+}
+
+function scr_battle_check_win() {
+	return array_length(scr_battle_living(obj_battle_controller.enemy_battlers)) <= 0;
+}
+
+function scr_battle_check_lose() {
+	return array_length(scr_battle_living(obj_battle_controller.party_battlers)) <= 0;
+}
+
+function scr_battle_sync_party_hp() {
+	var _party = obj_battle_controller.party_battlers;
+	for (var i = 0; i < array_length(_party); i++) {
+		var _b = _party[i];
+		if (_b.party_ref != undefined) {
+			_b.party_ref.char_hp_current = _b.hp_current;
+			_b.party_ref.char_vp_current = _b.vp_current;
+			_b.party_ref.downed = !_b.alive;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------
+// Projection / draw / anim
+// ---------------------------------------------------------------------
+
 function scr_battle_project_all() {
-	var _all = array_concat(obj_battle_controller.party_battlers, obj_battle_controller.enemy_battlers);
+	var _mgr = obj_battle_controller;
+	var _all = array_concat(_mgr.party_battlers, _mgr.enemy_battlers);
 	for (var _i = 0; _i < array_length(_all); _i++) {
 		var _b = _all[_i];
 		var _p = scr_Battle_Project(_b.floor_x, _b.floor_z);
@@ -390,106 +345,600 @@ function scr_array_sort_depth(_arr) {
 	}
 }
 
+function scr_battle_tick_battler_anims() {
+	var _mgr = obj_battle_controller;
+	var _all = array_concat(_mgr.party_battlers, _mgr.enemy_battlers);
+	for (var i = 0; i < array_length(_all); i++) {
+		var _b = _all[i];
+		if (!_b.alive) continue;
+		_b.image_index += _b.image_speed;
+	}
+}
+
+function scr_battle_draw_floor() {
+	var _mgr = obj_battle_controller;
+	var _cx = _mgr.battle_center_x;
+	var _cy = _mgr.battle_center_y;
+	var _scale = _mgr.floor_scale;
+	var _tilt = _mgr.floor_tilt;
+	var _half_w = 220 * _scale;
+	var _half_d = 140 * _scale * _tilt;
+
+	draw_set_alpha(0.35);
+	draw_set_color(make_color_rgb(40, 70, 90));
+	draw_ellipse(_cx - _half_w, _cy - _half_d, _cx + _half_w, _cy + _half_d, false);
+	draw_set_alpha(0.7);
+	draw_set_color(make_color_rgb(90, 140, 160));
+	draw_ellipse(_cx - _half_w, _cy - _half_d, _cx + _half_w, _cy + _half_d, true);
+	draw_set_alpha(1);
+	draw_set_color(c_white);
+}
+
+function scr_battle_draw_UI() {
+	var _mgr = obj_battle_controller;
+	var _gui_w = display_get_gui_width();
+	var _gui_h = display_get_gui_height();
+
+	draw_set_font(global.font);
+	draw_set_halign(fa_left);
+	draw_set_valign(fa_top);
+	draw_set_color(c_white);
+
+	// Enemy HP strip (left — matches enemy side)
+	var _ey = 8;
+	for (var j = 0; j < array_length(_mgr.enemy_battlers); j++) {
+		var _e = _mgr.enemy_battlers[j];
+		var _eline = _e.name + "  " + string(_e.hp_current) + "/" + string(_e.hp_max);
+		if (!_e.alive) _eline += "  [DOWN]";
+		draw_text(12, _ey, _eline);
+		_ey += 16;
+	}
+
+	// Party HP strip (right — matches party side)
+	var _py = 8;
+	draw_set_halign(fa_right);
+	for (var i = 0; i < array_length(_mgr.party_battlers); i++) {
+		var _b = _mgr.party_battlers[i];
+		var _line = _b.name + "  " + string(_b.hp_current) + "/" + string(_b.hp_max);
+		if (!_b.alive) _line += "  [DOWN]";
+		else if (_b.defending) _line += "  [DEF]";
+		draw_text(_gui_w - 12, _py, _line);
+		_py += 16;
+	}
+	draw_set_halign(fa_left);
+
+	// Message bar
+	draw_set_color(c_black);
+	draw_set_alpha(0.65);
+	draw_rectangle(0, _gui_h - 48, _gui_w, _gui_h, false);
+	draw_set_alpha(1);
+	draw_set_color(c_white);
+	draw_text(12, _gui_h - 36, _mgr.menu_message);
+	if (_mgr.message_waiting) {
+		draw_set_halign(fa_right);
+		draw_text(_gui_w - 12, _gui_h - 36, "[Z]");
+		draw_set_halign(fa_left);
+	}
+
+	// Command menu during PLAYER_TURN (hidden while a message is waiting)
+	if (_mgr.battle_state == eBattleState.PLAYER_TURN && !_mgr.message_waiting) {
+		var _idx = _mgr.command_char_index;
+		if (_idx >= 0 && _idx < array_length(_mgr.party_battlers)) {
+			var _actor = _mgr.party_battlers[_idx];
+			draw_text(12, _gui_h - 64, _actor.name + "'s turn");
+		}
+
+		if (_mgr.menu_stage == eMenuStage.ROOT) {
+			var _mx = _gui_w - 140;
+			var _my = _gui_h - 140;
+			draw_set_color(c_black);
+			draw_set_alpha(0.7);
+			draw_rectangle(_mx - 8, _my - 8, _mx + 120, _my + array_length(_mgr.menu_options) * 18 + 8, false);
+			draw_set_alpha(1);
+			draw_set_color(c_white);
+			for (var o = 0; o < array_length(_mgr.menu_options); o++) {
+				var _prefix = (o == _mgr.menu_cursor) ? "> " : "  ";
+				draw_text(_mx, _my + o * 18, _prefix + _mgr.menu_options[o]);
+			}
+		} else if (_mgr.menu_stage == eMenuStage.TARGET) {
+			var _foes = scr_battle_living(_mgr.enemy_battlers);
+			var _tx = 24;
+			var _ty = _gui_h - 140;
+			draw_set_color(c_black);
+			draw_set_alpha(0.7);
+			draw_rectangle(_tx - 8, _ty - 8, _tx + 160, _ty + array_length(_foes) * 18 + 8, false);
+			draw_set_alpha(1);
+			draw_set_color(c_white);
+			draw_text(_tx, _ty - 18, "Select target");
+			for (var t = 0; t < array_length(_foes); t++) {
+				var _tprefix = (t == _mgr.target_cursor) ? "> " : "  ";
+				draw_text(_tx, _ty + t * 18, _tprefix + _foes[t].name);
+			}
+
+			// Highlight selected foe (room coords match GUI at 960x540)
+			if (array_length(_foes) > 0) {
+				var _sel = _foes[clamp(_mgr.target_cursor, 0, array_length(_foes) - 1)];
+				draw_set_color(c_yellow);
+				draw_circle(_sel.screen_x, _sel.screen_y - 40, 8, true);
+				draw_set_color(c_white);
+			}
+		}
+	}
+
+	if (_mgr.battle_state == eBattleState.WIN) {
+		draw_set_halign(fa_center);
+		draw_text(_gui_w * 0.5, _gui_h * 0.4, "Victory!");
+		draw_set_halign(fa_left);
+	} else if (_mgr.battle_state == eBattleState.LOSE) {
+		draw_set_halign(fa_center);
+		draw_text(_gui_w * 0.5, _gui_h * 0.4, "Defeat...");
+		draw_set_halign(fa_left);
+	}
+}
+
+// ---------------------------------------------------------------------
+// Begin / enter / end / exit
+// ---------------------------------------------------------------------
+
 function battle_begin(_encounter_ID, _trigger_type) {
-	// _trigger_type: "random" or "event"
-	
-	// Lock overworld player
-	Player.interact_locked = true;
-	Player.state = pState.INTERACT;
-	
-	// Stop overworld music, push battle track
-	obj_audio_controller.bgm_push(bgm_battle, 0);
-	obj_audio_controller.bgm_stinger(sting_battle_start);
-	
-	// Build party battlers from the current party, grabbing the first four
-	obj_battle_controller.party_battlers = [];
-	for (var _i = 0; _i < array_length(obj_party_controller._Party); _i++) {
+	if (!instance_exists(obj_battle_controller)) {
+		instance_create_depth(0, 0, 0, obj_battle_controller);
+	}
+	if (!instance_exists(obj_party_controller) || array_length(obj_party_controller._Party) <= 0) {
+		show_debug_message("battle_begin: no party — aborting");
+		return;
+	}
+
+	var _mgr = obj_battle_controller;
+
+	// Ensure combat ability registry (formula structs)
+	load_ability_data();
+	global.combat_abilities_loaded = true;
+
+	global.last_room = room;
+	global.player_battle = true;
+	global.paused = true;
+	global.game_state = gState.BATTLE;
+
+	if (instance_exists(Player)) {
+		Player.interact_locked = true;
+		Player.state = pState.INTERACT;
+	}
+
+	if (instance_exists(obj_audio_controller)) {
+		// Guard missing tracks (assets may not exist yet)
+		var _bgm = asset_get_index("bgm_battle");
+		if (_bgm != -1) obj_audio_controller.bgm_push(_bgm, 0);
+		var _sting = asset_get_index("sting_battle_start");
+		if (_sting != -1) obj_audio_controller.bgm_stinger(_sting);
+	}
+
+	_mgr.party_battlers = [];
+	var _pcount = min(array_length(obj_party_controller._Party), PARTY_BATTLE_MAX);
+	for (var _i = 0; _i < _pcount; _i++) {
 		var _char = obj_party_controller._Party[_i];
-		array_push(obj_battle_controller.party_battlers, scr_make_battler(_char, true, _i));
+		array_push(_mgr.party_battlers, scr_make_battler(_char.char_name, true, _i));
 	}
-	
-	// Build the enemy battlers from the encounter data
-	obj_battle_controller.enemy_battlers = [];
+
+	_mgr.enemy_battlers = [];
 	var _enemies = scr_get_encounter_enemies(_encounter_ID);
-	for (var _i = 0; _i < array_length(_enemies); _i++) {
-		array_push(obj_battle_controller.enemy_battlers, scr_make_battler(_enemies[_i], false, _i));	
+	var _ecount = min(array_length(_enemies), array_length(_mgr.enemy_slots));
+	for (var _j = 0; _j < _ecount; _j++) {
+		array_push(_mgr.enemy_battlers, scr_make_battler(_enemies[_j], false, _j));
 	}
-	
-	// Start floor at original angle
-	obj_battle_controller.battle_angle = 0;
-	
-	// Build turn queue
-	scr_build_turn_queue();
-	
-	// Transition to the battle room
+
+	_mgr.battle_angle = 0;
+	_mgr.target_angle = 0;
+	_mgr.action_queue = [];
+	_mgr.action_current = undefined;
+	_mgr.turn_count = 0;
+	_mgr.end_timer = 0;
+	_mgr.enter_timer = 20;
+	_mgr.menu_stage = eMenuStage.ROOT;
+	_mgr.menu_cursor = 0;
+	_mgr.message_waiting = false;
+	_mgr.visible = true;
+	_mgr.battle_state = eBattleState.ENTER;
+	_mgr.last_state = eBattleState.ENTER;
+	_mgr.end_timer = 0;
+	_mgr.enter_timer = 0;
+	write_to_battle_log("Battle start!");
+
 	room_goto(rm_battle);
-	obj_battle_controller.battle_state = eBattleState.ENTER;
-	obj_battle_controller.last_state = eBattleState.ENTER;
 }
 
 function scr_battle_enter() {
-	// Play the entry animation (e.g. party leaps into the fight and the camera transition opens)
-	// When finished, start with the player turn
-	obj_battle_controller.last_state = obj_battle_controller.battle_state;
-	obj_battle_controller.battle_state = eBattleState.PLAYER_TURN;
+	var _mgr = obj_battle_controller;
+	_mgr.battle_center_x = room_width * 0.5;
+	_mgr.battle_center_y = room_height * 0.58;
+
+	if (_mgr.message_waiting) {
+		if (scr_battle_confirm_pressed()) {
+			_mgr.message_waiting = false;
+			scr_battle_start_player_turn();
+		}
+		return;
+	}
+
+	scr_battle_start_player_turn();
 }
 
 function scr_battle_end() {
-	// This is called when the battle ends when the battle is over
-	// Check to make sure the state of the battle to see if the player won or lost
-	var _state = obj_battle_controller.battle_state;
-	if (_state == eBattleState.WIN) {
-		// If WIN, play fanfare, give EXP and loot, then move to battle exit
-		scr_battle_exit();
-	} else if (_state == eBattleState.LOSE) {
-		// If LOSE, fade out and move to the game over screen
+	var _mgr = obj_battle_controller;
+
+	// First frame: post result message and wait for Z
+	if (_mgr.end_timer == 0) {
+		_mgr.end_timer = 1;
+		if (_mgr.battle_state == eBattleState.WIN) {
+			write_to_battle_log("Victory!");
+		} else {
+			write_to_battle_log("Defeat...");
+		}
+		scr_battle_sync_party_hp();
+		return;
 	}
+
+	if (_mgr.message_waiting) {
+		if (scr_battle_confirm_pressed()) {
+			_mgr.message_waiting = false;
+			_mgr.battle_state = eBattleState.EXIT;
+		}
+		return;
+	}
+
+	_mgr.battle_state = eBattleState.EXIT;
 }
 
 function scr_battle_exit() {
-	// Restore the overworld state
-	obj_audio_controller.bgm_pop(60);
-	Player.interact_locked = false;
-	Player.state = pState.IDLE;
-	room_goto(global.last_room);
+	var _mgr = obj_battle_controller;
+	scr_battle_sync_party_hp();
+
+	global.player_battle = false;
+	global.paused = false;
+	if (instance_exists(Player)) {
+		global.game_state = gState.OVERWORLD;
+	} else {
+		global.game_state = gState.TITLE;
+	}
+	_mgr.visible = false;
+	_mgr.party_battlers = [];
+	_mgr.enemy_battlers = [];
+	_mgr.action_queue = [];
+	_mgr.action_current = undefined;
+
+	if (instance_exists(obj_audio_controller)) {
+		obj_audio_controller.bgm_pop(30);
+	}
+
+	if (instance_exists(Player)) {
+		Player.interact_locked = false;
+		Player.state = pState.IDLE;
+	}
+
+	var _dest = global.last_room;
+	if (_dest == -1 || _dest == rm_battle) _dest = rm_title;
+	_mgr.battle_state = eBattleState.ENTER;
+	room_goto(_dest);
+}
+
+// ---------------------------------------------------------------------
+// Command phase
+// ---------------------------------------------------------------------
+
+function scr_battle_start_player_turn() {
+	var _mgr = obj_battle_controller;
+	var _all = array_concat(_mgr.party_battlers, _mgr.enemy_battlers);
+	for (var i = 0; i < array_length(_all); i++) {
+		_all[i].action = undefined;
+		_all[i].defending = false;
+		if (_all[i].alive) _all[i].anim_state = "idle";
+	}
+
+	_mgr.command_char_index = scr_battle_first_living_index(_mgr.party_battlers);
+	_mgr.menu_stage = eMenuStage.ROOT;
+	_mgr.menu_cursor = 0;
+	_mgr.target_cursor = 0;
+	_mgr.message_waiting = false;
+	_mgr.menu_message = "Choose a command";
+	_mgr.battle_state = eBattleState.PLAYER_TURN;
+	_mgr.last_state = eBattleState.PLAYER_TURN;
+}
+
+function scr_battle_player_turn() {
+	var _mgr = obj_battle_controller;
+
+	if (scr_battle_check_lose()) {
+		_mgr.battle_state = eBattleState.LOSE;
+		return;
+	}
+	if (scr_battle_check_win()) {
+		_mgr.battle_state = eBattleState.WIN;
+		return;
+	}
+
+	// Don't steal Z while a log line is waiting (shouldn't happen in command phase)
+	if (_mgr.message_waiting) {
+		if (scr_battle_confirm_pressed()) _mgr.message_waiting = false;
+		return;
+	}
+
+	// Advance past downed allies
+	_mgr.command_char_index = scr_battle_next_living_index(_mgr.party_battlers, _mgr.command_char_index);
+	if (_mgr.command_char_index < 0) {
+		_mgr.battle_state = eBattleState.ENEMY_TURN;
+		return;
+	}
+
+	var _up = keyboard_check_pressed(vk_up);
+	var _down = keyboard_check_pressed(vk_down);
+	var _accept = scr_battle_confirm_pressed();
+	var _back = keyboard_check_pressed(ord("X")) || keyboard_check_pressed(vk_escape);
+
+	if (_mgr.menu_stage == eMenuStage.ROOT) {
+		var _n = array_length(_mgr.menu_options);
+		if (_up) _mgr.menu_cursor = (_mgr.menu_cursor + _n - 1) mod _n;
+		if (_down) _mgr.menu_cursor = (_mgr.menu_cursor + 1) mod _n;
+
+		if (_accept) {
+			var _choice = _mgr.menu_options[_mgr.menu_cursor];
+			if (_choice == "Attack") {
+				_mgr.menu_stage = eMenuStage.TARGET;
+				_mgr.target_cursor = 0;
+				_mgr.menu_message = "Select a target";
+			} else if (_choice == "Defend") {
+				var _battler = _mgr.party_battlers[_mgr.command_char_index];
+				_battler.action = { type: "defend", ability_id: "defend", targets: [_battler] };
+				scr_battle_advance_command();
+			}
+		}
+	} else if (_mgr.menu_stage == eMenuStage.TARGET) {
+		var _foes = scr_battle_living(_mgr.enemy_battlers);
+		if (array_length(_foes) <= 0) {
+			_mgr.battle_state = eBattleState.WIN;
+			return;
+		}
+		_mgr.target_cursor = clamp(_mgr.target_cursor, 0, array_length(_foes) - 1);
+		if (_up) _mgr.target_cursor = (_mgr.target_cursor + array_length(_foes) - 1) mod array_length(_foes);
+		if (_down) _mgr.target_cursor = (_mgr.target_cursor + 1) mod array_length(_foes);
+
+		if (_back) {
+			_mgr.menu_stage = eMenuStage.ROOT;
+			_mgr.menu_message = "Choose a command";
+		} else if (_accept) {
+			var _user = _mgr.party_battlers[_mgr.command_char_index];
+			_user.action = {
+				type: "attack",
+				ability_id: "attack",
+				targets: [_foes[_mgr.target_cursor]]
+			};
+			scr_battle_advance_command();
+		}
+	}
+}
+
+function scr_battle_advance_command() {
+	var _mgr = obj_battle_controller;
+	var _next = scr_battle_next_living_index(_mgr.party_battlers, _mgr.command_char_index + 1);
+	_mgr.menu_stage = eMenuStage.ROOT;
+	_mgr.menu_cursor = 0;
+	_mgr.target_cursor = 0;
+
+	if (_next < 0) {
+		_mgr.battle_state = eBattleState.ENEMY_TURN;
+		_mgr.menu_message = "Enemies act...";
+	} else {
+		_mgr.command_char_index = _next;
+		_mgr.menu_message = "Choose a command";
+	}
+}
+
+// ---------------------------------------------------------------------
+// Enemy AI + action queue build
+// ---------------------------------------------------------------------
+
+function scr_battle_enemy_turn() {
+	var _mgr = obj_battle_controller;
+	var _allies = scr_battle_living(_mgr.party_battlers);
+
+	for (var i = 0; i < array_length(_mgr.enemy_battlers); i++) {
+		var _e = _mgr.enemy_battlers[i];
+		if (!_e.alive) {
+			_e.action = undefined;
+			continue;
+		}
+		if (array_length(_allies) <= 0) {
+			_e.action = undefined;
+			continue;
+		}
+		var _target = _allies[irandom(array_length(_allies) - 1)];
+		_e.action = {
+			type: "attack",
+			ability_id: "attack",
+			targets: [_target]
+		};
+	}
+
+	scr_build_turn_queue();
+	scr_battle_build_action_queue();
+	_mgr.action_current = undefined;
+	_mgr.battle_state = eBattleState.ACTION;
+	_mgr.message_waiting = false;
+	_mgr.menu_message = "";
 }
 
 function scr_build_turn_queue() {
-	// Called after the player inputs commands for the party
-	// Builds the order of combat for this round
 	var _mgr = obj_battle_controller;
 	var _all = array_concat(_mgr.party_battlers, _mgr.enemy_battlers);
-	
-	// Sort by agility
 	var _n = array_length(_all);
+
+	// Insertion sort by agility_current (highest first)
 	for (var _i = 1; _i < _n; _i++) {
 		var _key = _all[_i];
 		var _j = _i - 1;
-		while (_j >= 0 && _all[_j].agility < _key.agility) {
+		while (_j >= 0 && _all[_j].agility_current < _key.agility_current) {
 			_all[_j + 1] = _all[_j];
 			_j--;
 		}
 		_all[_j + 1] = _key;
 	}
-	
 	_mgr.turn_queue = _all;
 }
 
+function scr_battle_build_action_queue() {
+	var _mgr = obj_battle_controller;
+	_mgr.action_queue = [];
+
+	for (var i = 0; i < array_length(_mgr.turn_queue); i++) {
+		var _b = _mgr.turn_queue[i];
+		if (!_b.alive) continue;
+		if (_b.action == undefined) continue;
+
+		if (_b.action.type == "defend") {
+			array_push(_mgr.action_queue, scr_battle_make_defend_tick(_b));
+		} else if (_b.action.type == "attack") {
+			array_push(_mgr.action_queue, scr_battle_make_attack_tick(_b, _b.action.targets));
+		}
+	}
+}
+
+function scr_battle_make_defend_tick(_user) {
+	return {
+		user: _user,
+		phase: 0, // 0 = show message, 1 = confirmed
+		started: false,
+		start: function() {
+			started = true;
+			phase = 0;
+			user.defending = true;
+			user.anim_state = "idle";
+			write_to_battle_log(user.name + " defends!");
+		},
+		tick: function() {
+			if (!started) start();
+
+			if (phase == 0) {
+				if (!obj_battle_controller.message_waiting) {
+					// Confirmed
+					phase = 1;
+					return true;
+				}
+				if (scr_battle_confirm_pressed()) {
+					obj_battle_controller.message_waiting = false;
+					phase = 1;
+					return true;
+				}
+				return false;
+			}
+			return true;
+		}
+	};
+}
+
+function scr_battle_make_attack_tick(_user, _targets) {
+	return {
+		user: _user,
+		targets: _targets,
+		phase: 0, // 0 = announce, 1 = windup, 2 = result message, 3 = done
+		started: false,
+		fired: false,
+		timer: 0,
+		start: function() {
+			started = true;
+			fired = false;
+			phase = 0;
+			timer = 0;
+			user.anim_state = "attack";
+			write_to_battle_log(user.name + " attacks!");
+		},
+		tick: function() {
+			if (!started) start();
+
+			// Shared: wait for Z on any message phase
+			if (obj_battle_controller.message_waiting) {
+				if (scr_battle_confirm_pressed()) {
+					obj_battle_controller.message_waiting = false;
+				} else {
+					return false;
+				}
+			}
+
+			if (phase == 0) {
+				// Attack announce confirmed — brief windup then resolve
+				phase = 1;
+				timer = 10;
+				return false;
+			}
+
+			if (phase == 1) {
+				timer--;
+				if (timer > 0) return false;
+
+				if (!fired) {
+					fired = true;
+					if (scr_battler_action_check(user)) {
+						scr_execute_ability("attack", user, targets);
+					} else {
+						write_to_battle_log(user.name + " can't move!");
+					}
+					user.anim_state = "idle";
+					phase = 2;
+				}
+				return false;
+			}
+
+			if (phase == 2) {
+				// Result message confirmed
+				return true;
+			}
+
+			return true;
+		}
+	};
+}
+
+function scr_battle_tick_action() {
+	var _mgr = obj_battle_controller;
+
+	if (_mgr.action_current == undefined) {
+		if (array_length(_mgr.action_queue) <= 0) {
+			if (scr_battle_check_win()) {
+				_mgr.battle_state = eBattleState.WIN;
+			} else if (scr_battle_check_lose()) {
+				_mgr.battle_state = eBattleState.LOSE;
+			} else {
+				_mgr.turn_count++;
+				scr_battle_start_player_turn();
+			}
+			return;
+		}
+		_mgr.action_current = array_shift(_mgr.action_queue);
+		if (variable_struct_exists(_mgr.action_current, "start")) {
+			_mgr.action_current.start();
+		}
+	}
+
+	var _done = _mgr.action_current.tick();
+	if (_done) {
+		_mgr.action_current = undefined;
+
+		// Early end if someone wiped mid-queue
+		if (scr_battle_check_win()) {
+			_mgr.action_queue = [];
+			_mgr.battle_state = eBattleState.WIN;
+		} else if (scr_battle_check_lose()) {
+			_mgr.action_queue = [];
+			_mgr.battle_state = eBattleState.LOSE;
+		}
+	}
+}
+
 function scr_next_turn() {
-	// Called when the battle passes to the next turn
-	// Performs clean-up, removes downed enemies from the battler list, then passes to player control
+	scr_battle_start_player_turn();
 }
 
-function scr_battle_player_turn(_protags) {
-	// Called when the round starts, giving the player control to access the menu and make selections
-	// When done, passes to the ACTION phase
-	var _alive = _protags;
-}
-
-function scr_battle_enemy_turn(_enemies) {
-	// Called when it's the enemy's turn to decide what to do
-	// Depends on the AI that the enemies have
-}
+// ---------------------------------------------------------------------
+// Summon stubs (extend later without changing the main loop)
+// ---------------------------------------------------------------------
 
 function scr_battle_tick_summon() {
 	var _mgr = obj_battle_controller;
@@ -499,135 +948,47 @@ function scr_battle_tick_summon() {
 			return;
 		}
 		_mgr.summon_current_action = array_shift(_mgr.summon_queue);
-		if (struct_exists(_mgr.summon_current_action, "start")) {
-			_mgr.summon_current_action.start();	
+		if (variable_struct_exists(_mgr.summon_current_action, "start")) {
+			_mgr.summon_current_action.start();
 		}
 	}
-	
+
 	var _done = _mgr.summon_current_action.tick();
-	if (_done) {
-		_mgr.summon_current_action = undefined;
-	}
+	if (_done) _mgr.summon_current_action = undefined;
 }
 
 function scr_summon_end() {
-	// Cinematic completely finished, so restore battle state
 	var _mgr = obj_battle_controller;
 	_mgr.summon_data_active = undefined;
 	_mgr.summon_targets = [];
-	
-	// Check to see if the battle is over due to the summon's effects
 	if (scr_battle_check_win()) {
-		_mgr.battle_state = eBattleState.WIN;	
+		_mgr.battle_state = eBattleState.WIN;
 	} else if (scr_battle_check_lose()) {
-		_mgr.battle_state = eBattleState.LOSE;	
+		_mgr.battle_state = eBattleState.LOSE;
 	} else {
-		scr_next_turn();	
-	}
-}
-
-function scr_battle_tick_action() {
-		
-}
-
-function scr_make_battle_action(_user, _ability_id, _targets, _damage_frame) {
-	return {
-		user: _user,
-		ability_id: _ability_id,
-		targets: _targets,
-		damage_frame: _damage_frame
-	};
-}
-
-function scr_execute_battle_action(_action) {
-	// _action = struct generated from scr_make_battle_action
-	
-	var _queue = [
-		cs_ability(_action.user, _action.ability_id, _action.targets, _action.damage_frame),
-		cs_wait(15)
-	];
-	
-	// Feed into the battle animation state
-	obj_battle_controller.action_queue = _queue;
-	obj_battle_controller.battle_state = eBattleState.ACTION;
-}
-
-function scr_battle_use_summon(_summon_id, _targets, _caster) {
-	var _mgr = obj_battle_controller;
-	_mgr.summon_data_active = global.summon_data[$ _summon_id];
-	_mgr.summon_targets = _targets;
-	
-	_mgr.battle_state = eBattleState.SUMMON;
-	
-	// Freeze everything
-	scr_battle_set_all_anim("idle", 0);
-	
-	// Build and play the summon queue
-	_mgr.action_queue = scr_build_summon_queue(_mgr.summon_data_active, _mgr.summon_targets, _caster.hp_current);
-}
-
-function scr_build_summon_queue(_data, _targets, _caster_hp) {
-	return [
-	
-		// -- Phase 1: Setup -------
-		//  Rotate the battle floor so the attack lands and remove the party sprites
-		cs_battle_rotate_to(0, 30),
-		
-		// Brief pause to let the summon appear
-		cs_wait(20),
-		
-		// Play the animation
-		cs_summon_anim(_data, _targets, _caster_hp),
-		
-		// Wait for the animation to end
-		cs_wait(30),
-		
-		// Then, return to the battle
-		cs_battle_rotate_to(obj_battle_controller.target_angle, 40),
-		
-		// Restore battler animations
-		cs_battle_restore_anims(),
-		
-		// Small pause before the actors get hurt
-		cs_wait(20)
-	];	
-}
-
-function scr_summon_apply_damage(_data, _targets, _caster_hp) {
-	for (var _i = 0; _i < array_length(_targets); _i++) {
-		var _t = _targets[_i];
-		if (!_t.alive) continue;
-		
-		// Get the base damage
-		var _base = _data.base_damage;
-		var _dmg = floor(_base + (_caster_hp * _data.hp_mult));
-		
-		// Apply the elemental resistance
-		var _final = scr_calculate_damage(_dmg, _data.element, _t);
-		
-		// If no damage is dealt, play the "tink" sound and animate the target to show they took no damage
-		if _final == 0 {
-			// No damage was dealt
-			_t.anim_state = "tink";
-			sfx_play(sfx_no_damage);
-		} else {
-			// Apply hurt animation and hit sound
-			sfx_play(sfx_hit);
-			_t.anim_state = "hit";
-		}
-		
-		if (_t.hp <= 0) {
-			_t.alive = false;
-			_t.anim_state = "down";
-		}
-		
-		// Show damage numbers
-		scr_spawn_damage_number(_t.screen_x, _t.screen_y, _final);
+		scr_next_turn();
 	}
 }
 
 function scr_battler_recalc_stats(_battler) {
-	// This function is called whenever stats would change in a battle
-	// Set the stats to their original values, then recalculate the stat boosts / debuffs
-	
+	_battler.attack_current = _battler.attack_orig;
+	_battler.defense_current = _battler.defense_orig;
+	_battler.agility_current = _battler.agility_orig;
+	_battler.luck_current = _battler.luck_orig;
+}
+
+function scr_apply_element(_dmg, _element, _target) {
+	// Physical and unknown elements pass through for the vertical slice.
+	if (_element == "physical" || _element == "none" || _element == undefined) {
+		return max(0, _dmg);
+	}
+	return max(0, _dmg);
+}
+
+function end_battle() {
+	// Legacy entry point — route through cohesive exit.
+	if (instance_exists(obj_battle_controller)) {
+		obj_battle_controller.battle_state = eBattleState.EXIT;
+		scr_battle_exit();
+	}
 }

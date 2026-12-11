@@ -2,10 +2,10 @@
     "enemies":[
         {
             "name": "Test Enemy",
-            "enemy_hp": 100,
+            "enemy_hp": 28,
             "enemy_vp": 100,
-            "enemy_attack": 5,
-            "enemy_defense": 5,
+            "enemy_attack": 8,
+            "enemy_defense": 2,
             "enemy_agility": 5,
             "enemy_luck": 10,
             "enemy_ele_earth_pow": 10,

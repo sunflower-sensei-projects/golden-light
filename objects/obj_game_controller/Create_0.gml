@@ -63,6 +63,13 @@ if (_result.success) {
 	if (!instance_exists(obj_debug_controller)) {
 		instance_create_depth(0, 0, 0, obj_debug_controller);	
 	}
+	if (!instance_exists(obj_battle_controller)) {
+		instance_create_depth(0, 0, 0, obj_battle_controller);
+	}
+
+	// Combat ability registry (formula structs keyed by id)
+	load_ability_data();
+	global.combat_abilities_loaded = true;
 	
 	// Set the game display surface
 	display_set_gui_size(960, 540);
