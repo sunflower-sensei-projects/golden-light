@@ -196,12 +196,15 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
     var _is_boss = false;
 	var _skills = [];
 	var _exp_reward = 15, _gp_reward = 12;
+	var _char_class = "", _weapon_ref = undefined;
 
     if (_is_party) {
         var _pi = isInParty(_name);
         if (_pi >= 0) {
             var _c = obj_party_controller._Party[_pi];
             var _g = scr_party_calc_gear_bonuses(_c);
+			_char_class = variable_struct_exists(_c, "char_class") ? _c.char_class : "";
+			_weapon_ref = variable_struct_exists(_c, "eq_weapon")  ? _c.eq_weapon  : undefined;
             _party_ref = _c;
             _hp_max = _c.char_hp_max + _g.hp;
             _hp_cur = min(_c.char_hp_current, _hp_max);
@@ -320,6 +323,13 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
         creature_type: _creature,
         statuses: {},
         attack_stage: 0, defense_stage: 0, agility_stage: 0, luck_stage: 0,
+		
+		char_class:       _char_class,
+		class_ability:    _is_party ? scr_class_ability_for_class(_char_class) : undefined,
+		weapon_ref:       _weapon_ref,
+		strong_will_used: false,
+		doublecast_on:    false,
+		protect_on:       false,
 
         alive: _hp_cur > 0,
         defending: false,
@@ -655,17 +665,19 @@ function scr_battle_exit() {
 function scr_battle_build_sub_list(_actor, _mode) {
     var _out = [];
     if (_mode == "sorcery") {
+        var _dc = (variable_struct_exists(_actor, "doublecast_on") && _actor.doublecast_on);
         for (var i = 0; i < array_length(_actor.sorceries); i++) {
-            var _sp = _actor.sorceries[i];
-            var _vp = variable_struct_exists(_sp, "vp_cost") ? _sp.vp_cost : 0;
+            var _sp  = _actor.sorceries[i];
+            var _vp  = variable_struct_exists(_sp, "vp_cost") ? _sp.vp_cost : 0;
+            var _eff_vp = _dc ? (_vp * 2) : _vp;
             var _rng = variable_struct_exists(_sp, "range") ? _sp.range : 1;
             var _rng_txt = is_string(_rng) ? _rng : ("Rng " + string(_rng));
             array_push(_out, {
                 label:     _sp.name,
                 element:   variable_struct_exists(_sp, "element") ? _sp.element : "",
-                cost_text: string(_vp) + " VP",
+                cost_text: string(_eff_vp) + (_dc ? " VP(2x)" : " VP"),
                 desc:      _sp.description + "  [" + _rng_txt + "]",
-                usable:    (_actor.vp_current >= _vp),
+                usable:    (_actor.vp_current >= _eff_vp),
                 data:      _sp
             });
         }
@@ -782,6 +794,7 @@ function scr_battle_player_turn() {
     var _down   = keyboard_check_pressed(vk_down);
     var _accept = scr_battle_confirm_pressed();
     var _back   = keyboard_check_pressed(ord("X")) || keyboard_check_pressed(vk_escape);
+	var _toggle = keyboard_check_pressed(ord("C")) || keyboard_check_pressed(vk_tab);
 
     // --- LAYER 0: Fight / Switch / Flee / Status ---
     if (_mgr.menu_stage == eMenuStage.PARTY_ROOT) {
@@ -814,6 +827,7 @@ function scr_battle_player_turn() {
 
     // --- LAYER 1: Attack / Sorcery / Faefolk / Summon / Items / Defend ---
     if (_mgr.menu_stage == eMenuStage.CHAR_ROOT) {
+		if (_toggle && scr_battle_toggle_class_ability(_actor)) return;
         _mgr.cam_peek_x = 0; _mgr.cam_peek_y = 0;
         var _n = array_length(_mgr.menu_options);
         if (_left || _up)    _mgr.menu_cursor = (_mgr.menu_cursor + _n - 1) mod _n;
@@ -872,6 +886,10 @@ function scr_battle_player_turn() {
 
     // --- LAYER 2: Submenu (2-column grid) ---
     if (_mgr.menu_stage == eMenuStage.SUB) {
+		if (_toggle && _mgr.sub_mode == "sorcery" && scr_battle_toggle_class_ability(_actor)) {
+		    _mgr.sub_list = scr_battle_build_sub_list(_actor, "sorcery");
+		    return;
+		}
         var _sn = array_length(_mgr.sub_list);
         if (_back) {
             _mgr.menu_stage = eMenuStage.CHAR_ROOT;
@@ -898,7 +916,11 @@ function scr_battle_player_turn() {
                 _mgr.target_side       = (_tgt == "ally" || _tgt == "allallies" || _tgt == "party" || _tgt == "self") ? "ally" : "enemy";
                 _mgr.target_range      = variable_struct_exists(_sp, "range") ? _sp.range : 1;
                 _mgr.target_no_falloff = variable_struct_exists(_sp, "no_falloff") && _sp.no_falloff;
-                _mgr.pending_action    = { type: "sorcery", spell: _sp };
+                _mgr.pending_action = {
+				    type:       "sorcery",
+				    spell:      _sp,
+				    doublecast: (_actor.doublecast_on == true)
+				};
                 _mgr.target_cursor     = 0;
                 _mgr.menu_stage        = eMenuStage.TARGET;
                 _mgr.menu_message      = "Select target for " + _sp.name + ".";
@@ -1013,7 +1035,8 @@ function scr_battle_enemy_turn() {
             continue;
         }
 
-        var _target = _allies[irandom(array_length(_allies) - 1)];
+        var _tank   = scr_battle_get_redirect_tank();
+        var _target = (_tank != undefined) ? _tank : _allies[irandom(array_length(_allies) - 1)];
         var _has_skills = variable_struct_exists(_e, "skills") && is_array(_e.skills) && array_length(_e.skills) > 0;
 
         if (_has_skills && irandom(99) < 40) {
@@ -1171,17 +1194,24 @@ function scr_battle_tick_end_of_action_statuses(_actor, _acted_offensively) {
     if (!_actor.alive) return;
     var _names = struct_get_names(_actor.statuses);
     for (var i = 0; i < array_length(_names); i++) {
+        if (!_actor.alive) break;
         var _k = _names[i];
         var _turns = _actor.statuses[$ _k];
 
         if (_k == "burn" && _acted_offensively && !_actor.defending) {
             var _bdmg = max(1, floor(_actor.hp_max * 0.10));
-            _actor.hp_current = max(0, _actor.hp_current - _bdmg);
+            scr_battle_apply_damage(_actor, _bdmg, "burn");
             _actor.flash_timer = 8;
             _actor.hurt_shake  = 10;
-            if (_actor.hp_current <= 0) { _actor.alive = false; _actor.anim_state = "down"; }
             scr_spawn_damage_number(_actor.screen_x, _actor.screen_y - 12, _bdmg);
             scr_spawn_status_popup(_actor.screen_x, _actor.screen_y - 30, "burn");
+        } else if (_k == "poison") {
+            var _pdmg = max(1, floor(_actor.hp_max * 0.10));
+            scr_battle_apply_damage(_actor, _pdmg, "poison");
+            _actor.flash_timer = 8;
+            _actor.hurt_shake  = 8;
+            scr_spawn_damage_number(_actor.screen_x, _actor.screen_y - 12, _pdmg);
+            scr_spawn_status_popup(_actor.screen_x, _actor.screen_y - 30, "poison");
         }
 
         _turns--;
@@ -1431,11 +1461,9 @@ function scr_battle_make_faefolk_tick(_user, _action) {
                         } else {
                             var _fake = { element: fae.element, effect: (_eff == "damage_hybrid") ? "damage_hybrid" : "damage_pure", power: _pow };
                             var _dmg  = scr_battle_calc_sorcery_damage(user, _t, _fake, 0, true);
-                            _t.hp_current  = max(0, _t.hp_current - _dmg);
-                            _t.flash_timer = 10;
-                            _t.hurt_shake  = 14;
-                            _t.anim_state  = (_t.hp_current <= 0) ? "down" : "hit";
-                            if (_t.hp_current <= 0) _t.alive = false;
+                            scr_battle_apply_damage(_t, _dmg, "hit");
+							_t.flash_timer = 10;
+							_t.hurt_shake  = 14;
                             scr_spawn_damage_number(_t.screen_x, _t.screen_y - 12, _dmg);
 
                             if (_eff == "debuff_def_agi" && _t.alive) {
@@ -1559,14 +1587,9 @@ function scr_battle_make_summon_tick(_user, _action) {
                         var _res = scr_battle_get_elem_stat(_ft, sm.element, false);
                         var _rel = clamp(_pow - _res, -200, 200);
                         var _dmg = max(1, floor(_base * (1 + _rel / 200)));
-                        var _actual = min(_ft.hp_current, _dmg);
-                        _total_dealt += _actual;
-
-                        _ft.hp_current  = max(0, _ft.hp_current - _dmg);
-                        _ft.flash_timer = 14;
-                        _ft.hurt_shake  = 18;
-                        _ft.anim_state  = (_ft.hp_current <= 0) ? "down" : "hit";
-                        if (_ft.hp_current <= 0) _ft.alive = false;
+                        _total_dealt += scr_battle_apply_damage(_ft, _dmg, "hit");
+						_ft.flash_timer = 14;
+						_ft.hurt_shake  = 18;
                         scr_spawn_damage_number(_ft.screen_x, _ft.screen_y - 16, _dmg);
 
                         if (sm.summon_bonus == "poison_enemy" && _ft.alive) {
@@ -1662,7 +1685,7 @@ function scr_battle_make_attack_tick(_user, _targets) {
         user: _user,
         targets: _targets,
         target: undefined,
-        phase: 0, // 0=dash in, 1=strike & hitstop, 2=dash back
+        phase: 0, // 0=dash in, 1=strike & hold, 2=dash back, 98=blocked, 99=no target
         t: 0,
         dash_dur: 14,
         strike_dur: 20,
@@ -1672,18 +1695,19 @@ function scr_battle_make_attack_tick(_user, _targets) {
         started: false,
         start: function() {
             started = true;
-			// Check if the battler can even attack at all
-			if (variable_struct_exists(user.statuses, "freeze") || variable_struct_exists(user.statuses, "paralyze")) {
-			    var _blk = variable_struct_exists(user.statuses, "freeze") ? "freeze" : "paralyze";
-			    obj_battle_controller.menu_message = user.name + " cannot move!";
-			    scr_spawn_status_popup(user.screen_x, user.screen_y - 26, _blk);
-			    scr_battle_tick_end_of_action_statuses(user, false);
-			    phase = 98;
-			    t = 22;
-			    return;
-			}
-			
-            // Auto-retarget if original target already fell this round
+
+            // 1. Check Freeze / Paralyze before dashing
+            if (variable_struct_exists(user.statuses, "freeze") || variable_struct_exists(user.statuses, "paralyze")) {
+                var _blk = variable_struct_exists(user.statuses, "freeze") ? "freeze" : "paralyze";
+                obj_battle_controller.menu_message = user.name + " cannot move!";
+                scr_spawn_status_popup(user.screen_x, user.screen_y - 26, _blk);
+                scr_battle_tick_end_of_action_statuses(user, false);
+                phase = 98;
+                t = 22;
+                return;
+            }
+
+            // 2. Pick target (auto-retarget if original target fell earlier this round)
             target = (array_length(targets) > 0 && targets[0].alive) ? targets[0] : undefined;
             if (target == undefined) {
                 var _pool = user.is_party
@@ -1693,7 +1717,16 @@ function scr_battle_make_attack_tick(_user, _targets) {
             }
             if (target == undefined) { phase = 99; return; }
 
-            // Stop just in front of target along arena X
+            // 3. Protect / Curse Mark redirection for enemy attacks
+            if (!user.is_party) {
+                var _tank = scr_battle_get_redirect_tank();
+                if (_tank != undefined && _tank.alive) {
+                    target = _tank;
+                    scr_spawn_status_popup(_tank.screen_x, _tank.screen_y - 34, "PROTECT!");
+                }
+            }
+
+            // 4. Dash destination right in front of target
             var _offset = user.is_party ? 46 : -46;
             dest_x = target.home_wx + _offset;
             dest_y = target.home_wy;
@@ -1705,9 +1738,10 @@ function scr_battle_make_attack_tick(_user, _targets) {
             t = 0;
         },
         tick: function() {
-			if (phase == 98) { t--; return (t <= 0); }
             if (!started) start();
-            if (!user.alive || target == undefined) return true;
+            if (!user.alive) return true;
+            if (phase == 98) { t--; return (t <= 0); }
+            if (phase == 99 || target == undefined) return true;
 
             // Phase 0: Leap-dash across the 3D arena to target
             if (phase == 0) {
@@ -1716,24 +1750,35 @@ function scr_battle_make_attack_tick(_user, _targets) {
                 var _ease = 1 - power(1 - _u, 2);
                 user.wx = lerp(user.home_wx, dest_x, _ease);
                 user.wy = lerp(user.home_wy, dest_y, _ease);
-                user.wz = sin(_u * pi) * 18; // Short athletic hop
+                user.wz = sin(_u * pi) * 18;
 
                 if (t >= dash_dur) {
                     user.anim_state = "attack2";
-                    // Canonical physical damage: max(0, (ATK - DEF) / 2), halved by Defend
-                    var _dmg = max(1, floor((user.attack_current - target.defense_current) * 0.5));
-                    if (target.defending) _dmg = max(1, floor(_dmg * 0.5));
 
-                    target.hp_current  = max(0, target.hp_current - _dmg);
-                    target.flash_timer = 10;
-                    target.hurt_shake  = 12;
-                    target.anim_state  = (target.hp_current <= 0) ? "down" : "hit";
-                    if (target.hp_current <= 0) target.alive = false;
-					
-					scr_battle_hitstop(4);
-                    scr_battle_cam_shake(5);
-                    scr_spawn_damage_number(target.screen_x, target.screen_y - 12, _dmg);
-                    obj_battle_controller.menu_message = user.name + " hits " + target.name + " for " + string(_dmg) + "!";
+                    // Roll Physical / Crit / Unleash & apply via centralized lethal resolver
+                    var _hit = scr_battle_roll_physical_hit(user, target);
+                    scr_battle_apply_damage(target, _hit.dmg, "hit");
+                    target.flash_timer = _hit.is_crit ? 14 : 10;
+                    target.hurt_shake  = _hit.is_crit ? 16 : 12;
+
+                    if (_hit.is_unleash) {
+                        scr_battle_cam_shake(8);
+                        scr_battle_hitstop(6);
+                        scr_spawn_crit_number(target.screen_x, target.screen_y - 14, _hit.dmg);
+                        scr_spawn_status_popup(user.screen_x, user.screen_y - 30, string_upper(_hit.unleash_name) + "!");
+                        obj_battle_controller.menu_message = user.name + " unleashes " + _hit.unleash_name + " for " + string(_hit.dmg) + "!";
+                    } else if (_hit.is_crit) {
+                        scr_battle_cam_shake(7);
+                        scr_battle_hitstop(6);
+                        scr_spawn_crit_number(target.screen_x, target.screen_y - 14, _hit.dmg);
+                        scr_spawn_status_popup(target.screen_x, target.screen_y - 30, "CRIT!");
+                        obj_battle_controller.menu_message = "Critical hit! " + user.name + " strikes " + target.name + " for " + string(_hit.dmg) + "!";
+                    } else {
+                        scr_battle_cam_shake(5);
+                        scr_battle_hitstop(4);
+                        scr_spawn_damage_number(target.screen_x, target.screen_y - 12, _hit.dmg);
+                        obj_battle_controller.menu_message = user.name + " hits " + target.name + " for " + string(_hit.dmg) + "!";
+                    }
 
                     phase = 1;
                     t = 0;
@@ -1753,7 +1798,7 @@ function scr_battle_make_attack_tick(_user, _targets) {
                 return false;
             }
 
-            // Phase 2: Hop back to home slot
+            // Phase 2: Hop back to home slot + tick end-of-action statuses
             if (phase == 2) {
                 t++;
                 var _u2 = min(1, t / return_dur);
@@ -1764,7 +1809,7 @@ function scr_battle_make_attack_tick(_user, _targets) {
                     user.wx = user.home_wx;
                     user.wy = user.home_wy;
                     user.wz = user.home_wz;
-					scr_battle_tick_end_of_action_statuses(user, true);
+                    scr_battle_tick_end_of_action_statuses(user, true);
                     return true;
                 }
                 return false;

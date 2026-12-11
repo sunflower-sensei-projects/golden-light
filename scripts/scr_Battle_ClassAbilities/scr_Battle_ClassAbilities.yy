@@ -1,0 +1,13 @@
+{
+  "$GMScript":"v1",
+  "%Name":"scr_Battle_ClassAbilities",
+  "isCompatibility":false,
+  "isDnD":false,
+  "name":"scr_Battle_ClassAbilities",
+  "parent":{
+    "name":"Battle",
+    "path":"folders/Scripts/Battle.yy",
+  },
+  "resourceType":"GMScript",
+  "resourceVersion":"2.0",
+}

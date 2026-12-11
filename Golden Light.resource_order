@@ -148,6 +148,7 @@
     {"name":"RoomUI","order":16,"path":"roomui/RoomUI/RoomUI.yy",},
     {"name":"scr_Abilities","order":1,"path":"scripts/scr_Abilities/scr_Abilities.yy",},
     {"name":"scr_Battle_Anim_Helpers","order":2,"path":"scripts/scr_Battle_Anim_Helpers/scr_Battle_Anim_Helpers.yy",},
+    {"name":"scr_Battle_ClassAbilities","order":4,"path":"scripts/scr_Battle_ClassAbilities/scr_Battle_ClassAbilities.yy",},
     {"name":"scr_Battle_Project","order":1,"path":"scripts/scr_Battle_Project/scr_Battle_Project.yy",},
     {"name":"scr_Battle_Stage","order":2,"path":"scripts/scr_Battle_Stage/scr_Battle_Stage.yy",},
     {"name":"scr_Battle_UI","order":3,"path":"scripts/scr_Battle_UI/scr_Battle_UI.yy",},

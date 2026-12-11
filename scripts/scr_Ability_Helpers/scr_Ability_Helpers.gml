@@ -337,11 +337,12 @@ function scr_spawn_heal_number(_sx, _sy, _amount) {
 }
 
 function scr_spawn_crit_number(_sx, _sy, _amount) {
-	var _inst = scr_battle_spawn_fx(_sx, _sy, obj_battle_number);
-	_inst.number = _amount;
-	_inst.color = c_yellow;
-	_inst.is_crit = true;
-	return _inst;
+    var _inst = scr_battle_spawn_fx(_sx, _sy, obj_battle_number);
+    _inst.number = _amount;
+    _inst.color = c_yellow;
+    _inst.is_crit = true;
+    _inst.scale = 1.4;
+    return _inst;
 }
 
 function scr_spawn_status_popup(_sx, _sy, _status) {
@@ -365,11 +366,16 @@ function scr_status_display_name(_status) {
 
 function scr_status_color(_status) {
     switch (string_lower(_status)) {
-        case "poison":   return make_color_rgb(180, 60, 220);
-        case "burn":     return make_color_rgb(255, 115, 55);
-        case "freeze":   return make_color_rgb(110, 215, 255);
-        case "paralyze": return make_color_rgb(255, 230, 80);
-        default:         return c_white;
+        case "poison":       return make_color_rgb(180, 60, 220);
+        case "burn":         return make_color_rgb(255, 115, 55);
+        case "freeze":       return make_color_rgb(110, 215, 255);
+        case "paralyze":     return make_color_rgb(255, 230, 80);
+        case "strong will!": return make_color_rgb(255, 224, 90);
+        case "auto-raise!":  return make_color_rgb(255, 245, 185);
+        case "protect!":     return make_color_rgb(110, 215, 255);
+        case "crit!":        return c_yellow;
+        case "doublecast!":  return make_color_rgb(255, 145, 70);
+        default:             return c_white;
     }
 }
 

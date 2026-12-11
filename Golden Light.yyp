@@ -195,6 +195,7 @@
     {"id":{"name":"scr_Ability_Helpers","path":"scripts/scr_Ability_Helpers/scr_Ability_Helpers.yy",},},
     {"id":{"name":"scr_Anim_Helpers","path":"scripts/scr_Anim_Helpers/scr_Anim_Helpers.yy",},},
     {"id":{"name":"scr_Battle_Anim_Helpers","path":"scripts/scr_Battle_Anim_Helpers/scr_Battle_Anim_Helpers.yy",},},
+    {"id":{"name":"scr_Battle_ClassAbilities","path":"scripts/scr_Battle_ClassAbilities/scr_Battle_ClassAbilities.yy",},},
     {"id":{"name":"scr_Battle_Project","path":"scripts/scr_Battle_Project/scr_Battle_Project.yy",},},
     {"id":{"name":"scr_Battle_Stage","path":"scripts/scr_Battle_Stage/scr_Battle_Stage.yy",},},
     {"id":{"name":"scr_Battle_UI","path":"scripts/scr_Battle_UI/scr_Battle_UI.yy",},},
