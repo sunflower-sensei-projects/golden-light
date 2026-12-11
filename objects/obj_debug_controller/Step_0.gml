@@ -59,25 +59,25 @@ else if (_accept || _back) {
 			break;
 		
 		case dState.ACTIONS:
-			if (_accept) {
-				if (index_cur == 0) { // Start New Game
-					obj_game_controller.new_game();
-				}
-				else if (index_cur == 1) { // Go to Battle
-					if (!instance_exists(obj_party_controller) || array_length(obj_party_controller._Party) <= 0) {
-						addProtagToParty("Joshua");
-					}
-					global.debug = false;
-					debug_menu_state = dState.OFF;
-					battle_begin("test", "event");
-				}
-			}
-			else if (_back) {
-				debug_menu_state = dState.BASE_MENU;
-				index_cur = 0;
-				index_max = array_length(base_menu_options)-1;
-			}
-			break;
+		    if (_accept) {
+		        if (index_cur == 0) { // Start New Game
+		            obj_game_controller.new_game();
+		        } else if (index_cur == 1 || index_cur == 2) {
+		            // Ensure full 4-hero test party
+		            var _test_party = ["Joshua", "Ariadne", "Freya", "Janesh"];
+		            for (var _p = 0; _p < array_length(_test_party); _p++) {
+		                if (isInParty(_test_party[_p]) < 0) addProtagToParty(_test_party[_p]);
+		            }
+		            global.debug = false;
+		            debug_menu_state = dState.OFF;
+		            battle_begin((index_cur == 1) ? "test_trio" : "test_saturos", "event");
+		        }
+		    } else if (_back) {
+		        debug_menu_state = dState.BASE_MENU;
+		        index_cur = 0;
+		        index_max = array_length(base_menu_options) - 1;
+		    }
+		    break;
 		
 		case dState.MAPS:
 			if (_accept) {

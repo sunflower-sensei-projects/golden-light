@@ -18,7 +18,7 @@ _accept = 0;
 _back = 0;
 
 base_menu_options = ["Actions", "Maps", "Items", "Characters"];
-actions_menu_options = ["Start New Game", "Go to battle"];
+actions_menu_options = ["Start New Game", "Battle: 4v3 Test", "Battle: 4v1 Saturos"];
 maps_menu_options = [];
 _j = 0;
 items_menu_options = ["Add Item to Character", "Remove Item from Character"];
