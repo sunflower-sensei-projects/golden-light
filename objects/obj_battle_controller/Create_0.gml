@@ -72,6 +72,12 @@ summon_data_active    = undefined;
 summon_targets        = [];
 summon_queue          = [];
 
+if (!variable_global_exists("party_gold")) global.party_gold = 0;
+
+summon_visual    = undefined; // Active sky-takeover overlay struct during Summon
+victory_summary  = undefined; // Populated on WIN: { exp, gp, total_gp, level_ups: [] }
+standby_reserved = { earth: 0, fire: 0, water: 0, wind: 0 };
+
 if (!variable_global_exists("combat_abilities_loaded") || !global.combat_abilities_loaded) {
     load_ability_data();
     global.combat_abilities_loaded = true;

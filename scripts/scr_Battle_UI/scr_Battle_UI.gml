@@ -88,6 +88,66 @@ function scr_battle_ui_bar(_x, _y, _w, _h, _ratio, _fill_col) {
     }
     draw_set_color(c_white);
 }
+function scr_battle_ui_draw_standby_pool(_mgr) {
+    var _p = scr_battle_count_standby(false);
+    if (_p.earth + _p.fire + _p.water + _p.wind <= 0) return;
+
+    scr_battle_ui_draw_panel(12, 10, 232, 42, make_color_rgb(230, 198, 114), 0.88);
+    scr_battle_ui_text(20, 18, "STBY:", c_yellow);
+
+    var _elems = [
+        { k: "E",  v: _p.earth, c: scr_battle_ui_element_color("earth") },
+        { k: "F",  v: _p.fire,  c: scr_battle_ui_element_color("fire")  },
+        { k: "Wa", v: _p.water, c: scr_battle_ui_element_color("water") },
+        { k: "Wi", v: _p.wind,  c: scr_battle_ui_element_color("wind")  }
+    ];
+    for (var i = 0; i < 4; i++) {
+        var _ex = 68 + i * 40;
+        scr_battle_ui_text(_ex, 18, _elems[i].k + ":" + string(_elems[i].v), (_elems[i].v > 0) ? _elems[i].c : c_gray);
+    }
+}
+
+function scr_battle_ui_draw_summon_overlay(_mgr, _gui_w, _gui_h) {
+    var _sv = _mgr.summon_visual;
+    if (_sv == undefined) return;
+
+    var _u   = clamp(_sv.t / max(1, _sv.dur), 0, 1);
+    var _col = scr_battle_ui_element_color(_sv.element);
+    var _cx  = _gui_w * 0.5;
+    var _cy  = _gui_h * 0.44;
+    var _a   = sin(clamp(_u, 0, 1) * pi);
+
+    // Expanding elemental magic circles
+    gpu_set_blendmode(bm_add);
+    draw_set_alpha(_a * 0.55);
+    draw_set_color(_col);
+    draw_circle(_cx, _cy, 45 + _u * 130, true);
+    draw_circle(_cx, _cy, 25 + _u * 95,  true);
+    draw_set_alpha(_a * 0.22);
+    draw_circle(_cx, _cy, 35 + _u * 80,  false);
+    gpu_set_blendmode(bm_normal);
+
+    // Summon artwork (or glowing crest fallback)
+    draw_set_alpha(min(1, _a * 1.4));
+    if (sprite_exists(_sv.sprite)) {
+        var _scl = 1.6 + _u * 0.5;
+        draw_sprite_ext(_sv.sprite, 0, _cx, _cy, _scl, _scl, 0, c_white, min(1, _a * 1.4));
+    } else {
+        draw_set_color(_col);
+        draw_circle(_cx, _cy, 46, false);
+        draw_set_color(c_white);
+        draw_circle(_cx, _cy, 38, true);
+    }
+    draw_set_alpha(1);
+
+    // Golden title plate
+    var _pw = 340;
+    scr_battle_ui_draw_panel(_cx - _pw * 0.5, _gui_h - 110, _cx + _pw * 0.5, _gui_h - 52, c_yellow, 0.94);
+    draw_set_halign(fa_center);
+    scr_battle_ui_text(_cx, _gui_h - 100, string_upper(_sv.name), c_yellow);
+    scr_battle_ui_text(_cx, _gui_h - 76,  _sv.desc, c_white);
+    draw_set_halign(fa_left);
+}
 
 // =====================================================================
 // 2. RANGE-AWARE TARGET RESOLUTION (1 / 3 / 5 / 7 / ALL)
@@ -439,6 +499,7 @@ function scr_battle_ui_draw() {
 
     // 1. Top-Right 4-Card Party HUD
     scr_battle_ui_draw_party_cards(_mgr, _gui_w);
+	scr_battle_ui_draw_standby_pool(_mgr);
 
     // 2. Top-Center Action Banner (clean & unobtrusive during combat actions)
     if (_mgr.battle_state == eBattleState.ACTION || _mgr.battle_state == eBattleState.ENTER) {
@@ -484,17 +545,46 @@ function scr_battle_ui_draw() {
         scr_battle_ui_text(_gui_w - 22, _gui_h - 26, "[Z] OK  [X] Back  [F1-F4] Cam", make_color_rgb(175, 190, 220));
         draw_set_halign(fa_left);
     }
+	
+	scr_battle_ui_draw_summon_overlay(_mgr, _gui_w, _gui_h);
 
     // 4. Victory / Defeat Center Banner
-    if (_mgr.battle_state == eBattleState.WIN || _mgr.battle_state == eBattleState.LOSE) {
-        var _is_win = (_mgr.battle_state == eBattleState.WIN);
-        var _vw_box = 360;
-        var _vx1 = (_gui_w - _vw_box) * 0.5;
-        var _vy1 = _gui_h * 0.36;
-        scr_battle_ui_draw_panel(_vx1, _vy1, _vx1 + _vw_box, _vy1 + 76, _is_win ? c_yellow : c_red, 0.94);
-        draw_set_halign(fa_center);
-        scr_battle_ui_text(_gui_w * 0.5, _vy1 + 16, _is_win ? "VICTORY!" : "DEFEAT...", _is_win ? c_yellow : c_red);
-        scr_battle_ui_text(_gui_w * 0.5, _vy1 + 44, "Press [Z] to continue", c_white);
-        draw_set_halign(fa_left);
-    }
+    if (_mgr.battle_state == eBattleState.WIN && _mgr.victory_summary != undefined) {
+	    var _vs   = _mgr.victory_summary;
+	    var _lcnt = array_length(_vs.level_ups);
+	    var _bw   = 470;
+	    var _bh   = 112 + _lcnt * 22;
+	    var _vx1  = (_gui_w - _bw) * 0.5;
+	    var _vy1  = (_gui_h - _bh) * 0.44;
+
+	    scr_battle_ui_draw_panel(_vx1, _vy1, _vx1 + _bw, _vy1 + _bh, c_yellow, 0.95);
+	    draw_set_halign(fa_center);
+	    scr_battle_ui_text(_gui_w * 0.5, _vy1 + 12, "VICTORY!", c_yellow);
+	    scr_battle_ui_text(
+	        _gui_w * 0.5, _vy1 + 36,
+	        "Gained " + string(_vs.exp) + " EXP   |   Found " + string(_vs.gp) + " GP (Total: " + string(_vs.total_gp) + " GP)",
+	        c_white
+	    );
+	    draw_set_halign(fa_left);
+
+	    for (var l = 0; l < _lcnt; l++) {
+	        var _lu = _vs.level_ups[l];
+	        var _ltxt = _lu.name + " LV " + string(_lu.old_lv) + "->" + string(_lu.new_lv)
+	                  + "  +" + string(_lu.hp) + "HP +" + string(_lu.vp) + "VP +" + string(_lu.atk) + "ATK +" + string(_lu.def) + "DEF";
+	        scr_battle_ui_text(_vx1 + 16, _vy1 + 64 + l * 22, _ltxt, make_color_rgb(145, 245, 165));
+	    }
+
+	    draw_set_halign(fa_center);
+	    scr_battle_ui_text(_gui_w * 0.5, _vy1 + _bh - 22, "Press [Z] to continue", make_color_rgb(200, 215, 240));
+	    draw_set_halign(fa_left);
+	} else if (_mgr.battle_state == eBattleState.LOSE) {
+	    var _vw_box = 360;
+	    var _vx1 = (_gui_w - _vw_box) * 0.5;
+	    var _vy1 = _gui_h * 0.36;
+	    scr_battle_ui_draw_panel(_vx1, _vy1, _vx1 + _vw_box, _vy1 + 76, c_red, 0.94);
+	    draw_set_halign(fa_center);
+	    scr_battle_ui_text(_gui_w * 0.5, _vy1 + 16, "DEFEAT...", c_red);
+	    scr_battle_ui_text(_gui_w * 0.5, _vy1 + 44, "Press [Z] to return", c_white);
+	    draw_set_halign(fa_left);
+	}
 }

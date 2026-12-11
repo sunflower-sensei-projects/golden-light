@@ -16,6 +16,8 @@
             "enemy_ele_water_res": 10,
             "enemy_ele_wind_pow": 10,
             "enemy_ele_wind_res": 10,
+			"enemy_exp": 18,
+			"enemy_gp": 14,
             "enemy_skills":[
                 {
                     "act_name": "Fire Bolt",
@@ -49,6 +51,8 @@
             "enemy_ele_water_res": 10,
             "enemy_ele_wind_pow": 10,
             "enemy_ele_wind_res": 10,
+			"enemy_exp": 420,
+			"enemy_gp": 350,
             "enemy_skills":[
                 {
                     "act_name": "Fire Bolt",

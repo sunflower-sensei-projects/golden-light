@@ -195,6 +195,7 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
     var _party_ref = undefined;
     var _is_boss = false;
 	var _skills = [];
+	var _exp_reward = 15, _gp_reward = 12;
 
     if (_is_party) {
         var _pi = isInParty(_name);
@@ -232,6 +233,8 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
         _is_boss = variable_struct_exists(_e, "enemy_standing_sprite");
         _creature = variable_struct_exists(_e, "creature_type") ? _e.creature_type : "beast";
 		_skills = variable_struct_exists(_e, "enemy_skills") ? _e.enemy_skills : [];
+		_exp_reward = variable_struct_exists(_e, "enemy_exp") ? _e.enemy_exp : 15;
+		_gp_reward  = variable_struct_exists(_e, "enemy_gp")  ? _e.enemy_gp  : 12;
     }
 
     var _sprs = scr_battler_build_sprites(_name, _is_party);
@@ -250,19 +253,27 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
             }
         }
         if (is_array(_party_ref.char_feyfolk)) {
-            for (var _fi = 0; _fi < array_length(_party_ref.char_feyfolk); _fi++) {
-                var _fname = _party_ref.char_feyfolk[_fi];
-                var _felem = "Earth";
-                if (variable_global_exists("fae_index") && variable_struct_exists(global.fae_index, _fname)) {
-                    _felem = global.fae_data[global.fae_index[$ _fname]].element;
-                }
-                array_push(_b_faefolk, { name: _fname, element: _felem, state: "set" });
-            }
-        }
+		    for (var _fi = 0; _fi < array_length(_party_ref.char_feyfolk); _fi++) {
+		        var _fname = _party_ref.char_feyfolk[_fi];
+		        var _fdata = undefined;
+		        var _felem = "Earth";
+		        if (variable_global_exists("fae_index") && variable_struct_exists(global.fae_index, _fname)) {
+		            _fdata = global.fae_data[global.fae_index[$ _fname]];
+		            _felem = _fdata.element;
+		        }
+		        array_push(_b_faefolk, {
+		            name:           _fname,
+		            element:        _felem,
+		            data:           _fdata,
+		            state:          "set", // "set" | "standby" | "recovery"
+		            recovery_turns: 0
+		        });
+		    }
+		}
         if (is_array(_party_ref.inventory)) _b_inv = _party_ref.inventory;
     }
 
-    return {
+    var _battler = {
         name: _name,
         is_party: _is_party,
         party_ref: _party_ref,
@@ -282,7 +293,16 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
         head_screen_x: 0,
         head_screen_y: 0,
         depth: 0,
-
+		
+		hp_max_base: _hp_max,
+		vp_max_base: _vp_max,
+		exp_reward:  _exp_reward,
+		gp_reward:   _gp_reward,
+		ele_boost_earth: 0,
+		ele_boost_fire:  0,
+		ele_boost_water: 0,
+		ele_boost_wind:  0,
+		
         hp_current: _hp_cur, hp_max: _hp_max,
         vp_current: _vp_cur, vp_max: _vp_max,
         attack_orig: _atk,  attack_current: _atk,
@@ -323,6 +343,14 @@ function scr_make_battler(_name, _is_party, _slot_index, _side_count) {
         inventory: _b_inv,
 		skills: _skills,
     };
+	
+	scr_battler_recalc_stats(_battler);
+	if (_is_party && _party_ref != undefined) {
+	    // Start battle with Set Faefolk HP/VP bonuses applied cleanly if hero was at full health
+	    if (_party_ref.char_hp_current >= _party_ref.char_hp_max) _battler.hp_current = _battler.hp_max;
+	    if (_party_ref.char_vp_current >= _party_ref.char_vp_max) _battler.vp_current = _battler.vp_max;
+	}
+	return _battler;
 }
 
 // =====================================================================
@@ -496,15 +524,93 @@ function scr_battle_enter() {
     }
 }
 
+function scr_battle_exp_for_next_level(_lv) {
+    // Clean Option A progression curve (Lv1->2 = 40, Lv2->3 = 120, Lv5->6 = 565)
+    return floor(25 * power(_lv, 1.85) + 15 * _lv);
+}
+
+function scr_battle_roll_growth(_arr, _fallback) {
+    if (is_array(_arr) && array_length(_arr) > 0) {
+        return _arr[irandom(array_length(_arr) - 1)];
+    }
+    return _fallback;
+}
+
+function scr_battle_grant_victory_rewards() {
+    var _mgr = obj_battle_controller;
+    var _total_exp = 0;
+    var _total_gp  = 0;
+
+    for (var e = 0; e < array_length(_mgr.enemy_battlers); e++) {
+        _total_exp += _mgr.enemy_battlers[e].exp_reward;
+        _total_gp  += _mgr.enemy_battlers[e].gp_reward;
+    }
+
+    global.party_gold += _total_gp;
+    var _level_ups = [];
+
+    for (var i = 0; i < array_length(_mgr.party_battlers); i++) {
+        var _b = _mgr.party_battlers[i];
+        var _c = _b.party_ref;
+        if (_c == undefined || !_b.alive) continue;
+
+        _c.char_exp += _total_exp;
+        var _old_lv = _c.char_level;
+        var _dhp = 0, _dvp = 0, _datk = 0, _ddef = 0, _dagi = 0, _dluk = 0;
+
+        while (_c.char_level < 99 && _c.char_exp >= scr_battle_exp_for_next_level(_c.char_level)) {
+            _c.char_exp -= scr_battle_exp_for_next_level(_c.char_level);
+            _c.char_level++;
+
+            var _ghp  = scr_battle_roll_growth(_c.growth_max_hp, 6);
+            var _gvp  = scr_battle_roll_growth(_c.growth_max_vp, 3);
+            var _gatk = scr_battle_roll_growth(_c.growth_attack, 3);
+            var _gdef = scr_battle_roll_growth(_c.growth_defense, 2);
+            var _gagi = scr_battle_roll_growth(_c.growth_agility, 2);
+            var _gluk = scr_battle_roll_growth(_c.growth_luck, 1);
+
+            _c.char_hp_max += _ghp;  _c.char_hp_current += _ghp;
+            _c.char_vp_max += _gvp;  _c.char_vp_current += _gvp;
+            _c.attack      += _gatk;
+            _c.defense     += _gdef;
+            _c.agility     += _gagi;
+            _c.luck        += _gluk;
+
+            _dhp += _ghp; _dvp += _gvp; _datk += _gatk;
+            _ddef += _gdef; _dagi += _gagi; _dluk += _gluk;
+        }
+
+        if (_c.char_level > _old_lv) {
+            array_push(_level_ups, {
+                name:   _c.char_name,
+                old_lv: _old_lv,
+                new_lv: _c.char_level,
+                hp: _dhp, vp: _dvp, atk: _datk, def: _ddef, agi: _dagi, luk: _dluk
+            });
+        }
+    }
+
+    _mgr.victory_summary = {
+        exp:       _total_exp,
+        gp:        _total_gp,
+        total_gp:  global.party_gold,
+        level_ups: _level_ups
+    };
+}
+
 function scr_battle_end() {
     var _mgr = obj_battle_controller;
     if (_mgr.end_timer == 0) {
         _mgr.end_timer = 1;
+        _mgr.summon_visual = undefined;
         scr_battle_sync_party_hp();
+
         if (_mgr.battle_state == eBattleState.WIN) {
             scr_battle_cam_set_preset(eBattleCamPreset.VICTORY);
-            write_to_battle_log("Victory! Press [Z] to continue.");
+            scr_battle_grant_victory_rewards();
+            _mgr.message_waiting = true;
         } else {
+            _mgr.victory_summary = undefined;
             write_to_battle_log("Defeat... Press [Z] to return.");
         }
         return;
@@ -512,6 +618,7 @@ function scr_battle_end() {
 
     if (_mgr.message_waiting && scr_battle_confirm_pressed()) {
         _mgr.message_waiting = false;
+        _mgr.victory_summary = undefined;
         _mgr.battle_state = eBattleState.EXIT;
     }
 }
@@ -575,19 +682,57 @@ function scr_battle_build_sub_list(_actor, _mode) {
                 data:      _it
             });
         }
-    } else if (_mode == "faefolk") {
-        for (var f = 0; f < array_length(_actor.faefolk); f++) {
-            var _fae = _actor.faefolk[f];
-            array_push(_out, {
-                label:     _fae.name,
-                element:   _fae.element,
-                cost_text: string_upper(_fae.state),
-                desc:      _fae.element + " Faefolk (Full unleash & Standby loop in Pass 4)",
-                usable:    false,
-                data:      _fae
-            });
-        }
-    }
+   } else if (_mode == "faefolk") {
+	   for (var f = 0; f < array_length(_actor.faefolk); f++) {
+	        var _fae = _actor.faefolk[f];
+	        var _desc = is_struct(_fae.data) ? _fae.data.description : "Elemental spirit.";
+	        var _cost = "SET";
+	        var _ok   = true;
+	        if (_fae.state == "standby") {
+	            _cost = "STBY";
+	            _desc = "On Standby. Select to Re-Set and restore stat bonuses.";
+	        } else if (_fae.state == "recovery") {
+	            _cost = "REC " + string(_fae.recovery_turns);
+	            _desc = "Recovering (" + string(_fae.recovery_turns) + " turn(s) remaining).";
+	            _ok   = false;
+	        }
+	        array_push(_out, {
+	            label:     _fae.name,
+	            element:   _fae.element,
+	            cost_text: _cost,
+	            desc:      _desc,
+	            usable:    _ok,
+	            data:      _fae
+	        });
+	    }
+	} else if (_mode == "summon") {
+	    var _pool = scr_battle_count_standby(true);
+	    if (variable_global_exists("summon_data") && is_array(global.summon_data)) {
+	        for (var s = 0; s < array_length(global.summon_data); s++) {
+	            var _sm = global.summon_data[s];
+	            var _re = _sm.req_earth_fae;
+	            var _rf = _sm.req_fire_fae;
+	            var _rw = _sm.req_wind_fae;
+	            var _ra = _sm.req_water_fae;
+	            var _can = (_pool.earth >= _re && _pool.fire >= _rf && _pool.wind >= _rw && _pool.water >= _ra);
+
+	            var _req_txt = "";
+	            if (_re > 0) _req_txt += string(_re) + "E ";
+	            if (_rf > 0) _req_txt += string(_rf) + "F ";
+	            if (_rw > 0) _req_txt += string(_rw) + "Wi ";
+	            if (_ra > 0) _req_txt += string(_ra) + "Wa ";
+
+	            array_push(_out, {
+	                label:     _sm.name,
+	                element:   _sm.element,
+	                cost_text: string_trim(_req_txt),
+	                desc:      _sm.description + " [All Foes]",
+	                usable:    _can,
+	                data:      _sm
+	            });
+	        }
+	    }
+	}
     return _out;
 }
 
@@ -615,6 +760,7 @@ function scr_battle_start_player_turn() {
     _mgr.cam_peek_y         = 0;
     _mgr.battle_state       = eBattleState.PLAYER_TURN;
     _mgr.menu_message       = "Choose Fight, Switch, Flee, or Status.";
+	_mgr.standby_reserved = { earth: 0, fire: 0, water: 0, wind: 0 };
 
     scr_battle_cam_set_preset(eBattleCamPreset.COMMAND);
 }
@@ -680,6 +826,14 @@ function scr_battle_player_turn() {
                 if (_mgr.party_battlers[_p].alive) { _prev = _p; break; }
             }
             if (_prev >= 0) {
+                if (_mgr.party_battlers[_prev].action != undefined
+                    && _mgr.party_battlers[_prev].action.type == "summon") {
+                    var _prev_sm = _mgr.party_battlers[_prev].action.summon;
+                    _mgr.standby_reserved.earth = max(0, _mgr.standby_reserved.earth - _prev_sm.req_earth_fae);
+                    _mgr.standby_reserved.fire  = max(0, _mgr.standby_reserved.fire  - _prev_sm.req_fire_fae);
+                    _mgr.standby_reserved.wind  = max(0, _mgr.standby_reserved.wind  - _prev_sm.req_wind_fae);
+                    _mgr.standby_reserved.water = max(0, _mgr.standby_reserved.water - _prev_sm.req_water_fae);
+                }
                 _mgr.command_char_index = _prev;
                 _mgr.party_battlers[_prev].action = undefined;
                 _mgr.menu_message = "Choose an action for " + _mgr.party_battlers[_prev].name + ".";
@@ -703,12 +857,12 @@ function scr_battle_player_turn() {
             } else if (_choice == "Defend") {
                 _actor.action = { type: "defend", ability_id: "defend", targets: [_actor] };
                 scr_battle_advance_command();
-            } else if (_choice == "Sorcery" || _choice == "Items" || _choice == "Faefolk") {
-                _mgr.sub_mode   = string_lower(_choice);
-                _mgr.sub_list   = scr_battle_build_sub_list(_actor, _mgr.sub_mode);
-                _mgr.sub_cursor = 0;
-                _mgr.menu_stage = eMenuStage.SUB;
-                _mgr.menu_message = "Select " + _choice + " for " + _actor.name + ".";
+			} else if (_choice == "Sorcery" || _choice == "Items" || _choice == "Faefolk" || _choice == "Summon") {
+			    _mgr.sub_mode   = string_lower(_choice);
+			    _mgr.sub_list   = scr_battle_build_sub_list(_actor, _mgr.sub_mode);
+			    _mgr.sub_cursor = 0;
+			    _mgr.menu_stage = eMenuStage.SUB;
+			    _mgr.menu_message = "Select " + _choice + " for " + _actor.name + ".";
             } else if (_choice == "Summon") {
                 _mgr.menu_message = "Summons unlock once Faefolk are on Standby (Pass 4).";
             }
@@ -757,7 +911,31 @@ function scr_battle_player_turn() {
                 _mgr.target_cursor     = _mgr.command_char_index;
                 _mgr.menu_stage        = eMenuStage.TARGET;
                 _mgr.menu_message      = "Use " + _it.item_name + " on who?";
-            }
+            } else if (_mgr.sub_mode == "faefolk") {
+			    var _fae = _pick.data;
+			    if (_fae.state == "standby") {
+			        // Re-Set Faefolk directly onto self
+			        _actor.action = { type: "faefolk_reset", faefolk: _fae, targets: [_actor] };
+			        scr_battle_advance_command();
+			    } else {
+			        var _ftgt = (is_struct(_fae.data) && variable_struct_exists(_fae.data, "target")) ? string_lower(_fae.data.target) : "enemy";
+			        _mgr.target_side       = (_ftgt == "allallies" || _ftgt == "ally" || _ftgt == "self") ? "ally" : "enemy";
+			        _mgr.target_range      = (_ftgt == "allallies") ? "ALL" : 1;
+			        _mgr.target_no_falloff = true;
+			        _mgr.pending_action    = { type: "faefolk", faefolk: _fae };
+			        _mgr.target_cursor     = 0;
+			        _mgr.menu_stage        = eMenuStage.TARGET;
+			        _mgr.menu_message      = "Unleash " + _fae.name + " on who?";
+			    }
+			} else if (_mgr.sub_mode == "summon") {
+			    var _sm = _pick.data;
+			    _mgr.standby_reserved.earth += _sm.req_earth_fae;
+			    _mgr.standby_reserved.fire  += _sm.req_fire_fae;
+			    _mgr.standby_reserved.wind  += _sm.req_wind_fae;
+			    _mgr.standby_reserved.water += _sm.req_water_fae;
+			    _actor.action = { type: "summon", summon: _sm, targets: scr_battle_living(_mgr.enemy_battlers) };
+			    scr_battle_advance_command();
+			}
         }
         return;
     }
@@ -1169,6 +1347,272 @@ function scr_battle_make_item_tick(_user, _action) {
     };
 }
 
+function scr_battle_make_faefolk_reset_tick(_user, _action) {
+    return {
+        user: _user,
+        fae: _action.faefolk,
+        t: 0,
+        started: false,
+        start: function() {
+            started = true;
+            fae.state = "set";
+            scr_battler_recalc_stats(user);
+            user.flash_timer = 10;
+            scr_spawn_status_popup(user.screen_x, user.screen_y - 26, "SET!");
+            obj_battle_controller.menu_message = user.name + " sets " + fae.name + "!";
+            t = 0;
+        },
+        tick: function() {
+            if (!started) start();
+            t++;
+            return (t >= 26);
+        }
+    };
+}
+
+function scr_battle_make_faefolk_tick(_user, _action) {
+    return {
+        user: _user,
+        fae: _action.faefolk,
+        hit_entries: _action.hit_entries,
+        phase: 0,
+        t: 0,
+        impact_delay: 10,
+        started: false,
+        start: function() {
+            started = true;
+            user.anim_state = "cast";
+            obj_battle_controller.menu_message = user.name + " unleashes " + fae.name + "!";
+            scr_battle_cam_set_preset(eBattleCamPreset.PARTY_FOCUS);
+            phase = 0;
+            t = 0;
+        },
+        tick: function() {
+            if (!started) start();
+            if (!user.alive) return true;
+
+            if (phase == 0) {
+                t++;
+                if (t >= 14) {
+                    scr_battle_cam_set_preset(eBattleCamPreset.ACTION);
+                    var _fd = fae.data;
+                    var _eff = (is_struct(_fd) && variable_struct_exists(_fd, "effect")) ? _fd.effect : "damage_hybrid";
+                    if (_eff != "heal_party") {
+                        var _alive = 0;
+                        for (var c = 0; c < array_length(hit_entries); c++) if (hit_entries[c].battler.alive) _alive++;
+                        if (_alive == 0) {
+                            var _pool = scr_battle_living(obj_battle_controller.enemy_battlers);
+                            hit_entries = (array_length(_pool) > 0) ? [{ battler: _pool[0], dist: 0 }] : [];
+                        }
+                    }
+                    var _vfx = (is_struct(_fd) && variable_struct_exists(_fd, "vfx")) ? _fd.vfx : "";
+                    impact_delay = scr_battle_spawn_spell_vfx(_vfx, hit_entries);
+                    phase = 1;
+                    t = 0;
+                }
+                return false;
+            }
+
+            if (phase == 1) {
+                t++;
+                if (t >= impact_delay) {
+                    var _fd  = fae.data;
+                    var _eff = (is_struct(_fd) && variable_struct_exists(_fd, "effect")) ? _fd.effect : "damage_hybrid";
+                    var _pow = (is_struct(_fd) && variable_struct_exists(_fd, "power") && is_real(_fd.power)) ? _fd.power : 20;
+
+                    for (var i = 0; i < array_length(hit_entries); i++) {
+                        var _t = hit_entries[i].battler;
+                        if (!_t.alive) continue;
+
+                        if (_eff == "heal_party") {
+                            _t.hp_current = min(_t.hp_max, _t.hp_current + _pow);
+                            _t.flash_timer = 8;
+                            scr_spawn_heal_number(_t.screen_x, _t.screen_y - 12, _pow);
+                        } else {
+                            var _fake = { element: fae.element, effect: (_eff == "damage_hybrid") ? "damage_hybrid" : "damage_pure", power: _pow };
+                            var _dmg  = scr_battle_calc_sorcery_damage(user, _t, _fake, 0, true);
+                            _t.hp_current  = max(0, _t.hp_current - _dmg);
+                            _t.flash_timer = 10;
+                            _t.hurt_shake  = 14;
+                            _t.anim_state  = (_t.hp_current <= 0) ? "down" : "hit";
+                            if (_t.hp_current <= 0) _t.alive = false;
+                            scr_spawn_damage_number(_t.screen_x, _t.screen_y - 12, _dmg);
+
+                            if (_eff == "debuff_def_agi" && _t.alive) {
+                                _t.defense_stage = max(-2, _t.defense_stage - 1);
+                                _t.agility_stage = max(-2, _t.agility_stage - 1);
+                                scr_battler_recalc_stats(_t);
+                                scr_spawn_status_popup(_t.screen_x, _t.screen_y - 28, "DEF/AGI-");
+                            } else if (_eff == "damage_status" && _t.alive) {
+                                scr_battle_apply_ailment(_t, _fd.status, _fd.status_chance);
+                            }
+                        }
+                    }
+
+                    // Shift Faefolk Set -> Standby & recalculate hero stats immediately
+                    fae.state = "standby";
+                    scr_battler_recalc_stats(user);
+                    scr_spawn_status_popup(user.screen_x, user.screen_y - 28, "STBY");
+
+                    if (_eff != "heal_party") {
+                        scr_battle_cam_shake(7);
+                        scr_battle_hitstop(4);
+                    }
+                    phase = 2;
+                    t = 0;
+                }
+                return false;
+            }
+
+            t++;
+            if (t >= 32) {
+                user.anim_state = "idle";
+                for (var j = 0; j < array_length(hit_entries); j++) {
+                    if (hit_entries[j].battler.alive) hit_entries[j].battler.anim_state = "idle";
+                }
+                scr_battle_tick_end_of_action_statuses(user, true);
+                return true;
+            }
+            return false;
+        }
+    };
+}
+
+function scr_battle_make_summon_tick(_user, _action) {
+    return {
+        user: _user,
+        sm: _action.summon,
+        phase: 0, // 0=sky arrival, 1=return & VFX, 2=canonical impact, 3=settle
+        t: 0,
+        impact_delay: 10,
+        started: false,
+        start: function() {
+            started = true;
+            // Verify Standby pool still available
+            var _pool = scr_battle_count_standby(false);
+            if (_pool.earth < sm.req_earth_fae || _pool.fire < sm.req_fire_fae
+                || _pool.wind < sm.req_wind_fae || _pool.water < sm.req_water_fae) {
+                obj_battle_controller.menu_message = "Not enough Standby Faefolk for " + sm.name + "!";
+                phase = 98;
+                t = 24;
+                return;
+            }
+
+            // Spend Standby Faefolk -> staggered Recovery
+            scr_battle_spend_standby(sm.req_earth_fae, sm.req_fire_fae, sm.req_wind_fae, sm.req_water_fae);
+
+            user.anim_state = "cast";
+            obj_battle_controller.menu_message = user.name + " summons " + sm.name + "!";
+            scr_battle_cam_set_preset(eBattleCamPreset.SUMMON_SKY);
+
+            obj_battle_controller.summon_visual = {
+                name:    sm.name,
+                desc:    sm.description,
+                element: sm.element,
+                sprite:  variable_struct_exists(sm, "summon_sprite") ? asset_get_index(sm.summon_sprite) : -1,
+                t:       0,
+                dur:     58
+            };
+            phase = 0;
+            t = 0;
+        },
+        tick: function() {
+            if (!started) start();
+            if (!user.alive) { obj_battle_controller.summon_visual = undefined; return true; }
+            if (phase == 98) { t--; return (t <= 0); }
+
+            // Phase 0: Sky tilt + dimmed arena + Summon crest/sprite reveal
+            if (phase == 0) {
+                t++;
+                if (obj_battle_controller.summon_visual != undefined) obj_battle_controller.summon_visual.t = t;
+                if (t >= 58) {
+                    obj_battle_controller.summon_visual = undefined;
+                    scr_battle_cam_set_preset(eBattleCamPreset.ACTION);
+
+                    var _foes = scr_battle_living(obj_battle_controller.enemy_battlers);
+                    var _entries = [];
+                    for (var i = 0; i < array_length(_foes); i++) array_push(_entries, { battler: _foes[i], dist: 0 });
+
+                    var _vkey = "quake";
+                    var _el = string_lower(sm.element);
+                    if (_el == "fire") _vkey = "ignite";
+                    else if (_el == "wind") _vkey = "spark";
+
+                    impact_delay = scr_battle_spawn_spell_vfx(_vkey, _entries);
+                    phase = 1;
+                    t = 0;
+                }
+                return false;
+            }
+
+            // Phase 1: Wait for impact frame -> apply canonical Caster-HP Summon damage
+            if (phase == 1) {
+                t++;
+                if (t >= impact_delay) {
+                    var _foes = scr_battle_living(obj_battle_controller.enemy_battlers);
+                    var _pow  = scr_battle_get_elem_stat(user, sm.element, true);
+                    var _base = sm.base_damage + floor(user.hp_max * sm.hp_mult);
+                    var _total_dealt = 0;
+
+                    for (var i = 0; i < array_length(_foes); i++) {
+                        var _ft  = _foes[i];
+                        var _res = scr_battle_get_elem_stat(_ft, sm.element, false);
+                        var _rel = clamp(_pow - _res, -200, 200);
+                        var _dmg = max(1, floor(_base * (1 + _rel / 200)));
+                        var _actual = min(_ft.hp_current, _dmg);
+                        _total_dealt += _actual;
+
+                        _ft.hp_current  = max(0, _ft.hp_current - _dmg);
+                        _ft.flash_timer = 14;
+                        _ft.hurt_shake  = 18;
+                        _ft.anim_state  = (_ft.hp_current <= 0) ? "down" : "hit";
+                        if (_ft.hp_current <= 0) _ft.alive = false;
+                        scr_spawn_damage_number(_ft.screen_x, _ft.screen_y - 16, _dmg);
+
+                        if (sm.summon_bonus == "poison_enemy" && _ft.alive) {
+                            scr_battle_apply_ailment(_ft, "poison", 85);
+                        }
+                    }
+
+                    // Phoenix bonus: heal living allies evenly for 50% of actual damage dealt
+                    if (sm.summon_bonus == "drain_hp_half" && _total_dealt > 0) {
+                        var _allies = scr_battle_living(obj_battle_controller.party_battlers);
+                        var _each = max(1, floor((_total_dealt * 0.5) / max(1, array_length(_allies))));
+                        for (var a = 0; a < array_length(_allies); a++) {
+                            _allies[a].hp_current = min(_allies[a].hp_max, _allies[a].hp_current + _each);
+                            _allies[a].flash_timer = 8;
+                            scr_spawn_heal_number(_allies[a].screen_x, _allies[a].screen_y - 14, _each);
+                        }
+                    }
+
+                    // Apply caster elemental power boost from summon
+                    user.ele_boost_earth += sm.power_boost_earth;
+                    user.ele_boost_fire  += sm.power_boost_fire;
+                    user.ele_boost_water += sm.power_boost_water;
+                    user.ele_boost_wind  += sm.power_boost_wind;
+                    scr_spawn_status_popup(user.screen_x, user.screen_y - 30, sm.element + " UP!");
+
+                    scr_battle_cam_shake(10);
+                    scr_battle_hitstop(6);
+                    phase = 2;
+                    t = 0;
+                }
+                return false;
+            }
+
+            t++;
+            if (t >= 38) {
+                user.anim_state = "idle";
+                var _eall = obj_battle_controller.enemy_battlers;
+                for (var e = 0; e < array_length(_eall); e++) if (_eall[e].alive) _eall[e].anim_state = "idle";
+                scr_battle_tick_end_of_action_statuses(user, true);
+                return true;
+            }
+            return false;
+        }
+    };
+}
+
 function scr_battle_build_action_queue() {
     var _mgr = obj_battle_controller;
     _mgr.action_queue = [];
@@ -1183,6 +1627,12 @@ function scr_battle_build_action_queue() {
             array_push(_mgr.action_queue, scr_battle_make_sorcery_tick(_b, _b.action));
         } else if (_b.action.type == "item") {
             array_push(_mgr.action_queue, scr_battle_make_item_tick(_b, _b.action));
+        } else if (_b.action.type == "faefolk") {
+            array_push(_mgr.action_queue, scr_battle_make_faefolk_tick(_b, _b.action));
+        } else if (_b.action.type == "faefolk_reset") {
+            array_push(_mgr.action_queue, scr_battle_make_faefolk_reset_tick(_b, _b.action));
+        } else if (_b.action.type == "summon") {
+            array_push(_mgr.action_queue, scr_battle_make_summon_tick(_b, _b.action));
         }
     }
 }
@@ -1334,6 +1784,7 @@ function scr_battle_tick_action() {
             else if (scr_battle_check_lose()) _mgr.battle_state = eBattleState.LOSE;
             else {
                 _mgr.turn_count++;
+				scr_battle_round_end_recovery();
                 scr_battle_start_player_turn();
             }
             return;
@@ -1359,10 +1810,117 @@ function scr_battle_tick_action() {
 function scr_next_turn()          { scr_battle_start_player_turn(); }
 function scr_battle_tick_summon() { scr_next_turn(); }
 function scr_battler_recalc_stats(_b) {
-    _b.attack_current  = _b.attack_orig;
-    _b.defense_current = _b.defense_orig;
-    _b.agility_current = _b.agility_orig;
-    _b.luck_current    = _b.luck_orig;
+    var _hp_b = 0, _vp_b = 0, _atk_b = 0, _def_b = 0, _agi_b = 0, _luk_b = 0;
+
+    if (variable_struct_exists(_b, "faefolk") && is_array(_b.faefolk)) {
+        for (var i = 0; i < array_length(_b.faefolk); i++) {
+            var _f = _b.faefolk[i];
+            if (_f.state != "set" || !is_struct(_f.data)) continue;
+            _hp_b  += variable_struct_exists(_f.data, "hp_bonus")      ? _f.data.hp_bonus      : 0;
+            _vp_b  += variable_struct_exists(_f.data, "vp_bonus")      ? _f.data.vp_bonus      : 0;
+            _atk_b += variable_struct_exists(_f.data, "attack_bonus")  ? _f.data.attack_bonus  : 0;
+            _def_b += variable_struct_exists(_f.data, "defense_bonus") ? _f.data.defense_bonus : 0;
+            _agi_b += variable_struct_exists(_f.data, "agility_bonus") ? _f.data.agility_bonus : 0;
+            _luk_b += variable_struct_exists(_f.data, "luck_bonus")    ? _f.data.luck_bonus    : 0;
+        }
+    }
+
+    _b.hp_max = max(1, _b.hp_max_base + _hp_b);
+    _b.vp_max = max(0, _b.vp_max_base + _vp_b);
+    _b.hp_current = min(_b.hp_current, _b.hp_max);
+    _b.vp_current = min(_b.vp_current, _b.vp_max);
+
+    var _atk_m = max(0.5, 1.0 + 0.25 * clamp(_b.attack_stage,  -2, 4));
+    var _def_m = max(0.5, 1.0 + 0.25 * clamp(_b.defense_stage, -2, 4));
+    var _agi_m = max(0.5, 1.0 + 0.25 * clamp(_b.agility_stage, -2, 4));
+    var _luk_m = max(0.5, 1.0 + 0.25 * clamp(_b.luck_stage,    -2, 4));
+
+    _b.attack_current  = max(1, floor((_b.attack_orig  + _atk_b) * _atk_m));
+    _b.defense_current = max(0, floor((_b.defense_orig + _def_b) * _def_m));
+    _b.agility_current = max(1, floor((_b.agility_orig + _agi_b) * _agi_m));
+    _b.luck_current    = max(0, floor((_b.luck_orig    + _luk_b) * _luk_m));
+}
+
+function scr_battle_count_standby(_subtract_reserved) {
+    _subtract_reserved = _subtract_reserved ?? false;
+    var _mgr = obj_battle_controller;
+    var _c = { earth: 0, fire: 0, water: 0, wind: 0 };
+
+    for (var i = 0; i < array_length(_mgr.party_battlers); i++) {
+        var _b = _mgr.party_battlers[i];
+        if (!_b.alive) continue;
+        for (var f = 0; f < array_length(_b.faefolk); f++) {
+            var _fae = _b.faefolk[f];
+            if (_fae.state != "standby") continue;
+            switch (string_lower(_fae.element)) {
+                case "earth": _c.earth++; break;
+                case "fire":  _c.fire++;  break;
+                case "water": _c.water++; break;
+                case "wind":  _c.wind++;  break;
+            }
+        }
+    }
+
+    if (_subtract_reserved) {
+        _c.earth = max(0, _c.earth - _mgr.standby_reserved.earth);
+        _c.fire  = max(0, _c.fire  - _mgr.standby_reserved.fire);
+        _c.water = max(0, _c.water - _mgr.standby_reserved.water);
+        _c.wind  = max(0, _c.wind  - _mgr.standby_reserved.wind);
+    }
+    return _c;
+}
+
+function scr_battle_spend_standby(_req_e, _req_f, _req_wi, _req_wa) {
+    var _mgr = obj_battle_controller;
+    var _need = { earth: _req_e, fire: _req_f, wind: _req_wi, water: _req_wa };
+
+    for (var i = 0; i < array_length(_mgr.party_battlers); i++) {
+        var _b = _mgr.party_battlers[i];
+        if (!_b.alive) continue;
+
+        // Count existing recovery slots on this hero so recovery staggers cleanly (1 per round)
+        var _rec_count = 0;
+        for (var r = 0; r < array_length(_b.faefolk); r++) {
+            if (_b.faefolk[r].state == "recovery") _rec_count++;
+        }
+
+        for (var f = 0; f < array_length(_b.faefolk); f++) {
+            var _fae = _b.faefolk[f];
+            if (_fae.state != "standby") continue;
+            var _ek = string_lower(_fae.element);
+            if (variable_struct_exists(_need, _ek) && _need[$ _ek] > 0) {
+                _need[$ _ek]--;
+                _rec_count++;
+                _fae.state = "recovery";
+                _fae.recovery_turns = _rec_count;
+            }
+        }
+    }
+}
+
+function scr_battle_round_end_recovery() {
+    var _mgr = obj_battle_controller;
+    for (var i = 0; i < array_length(_mgr.party_battlers); i++) {
+        var _b = _mgr.party_battlers[i];
+        if (!_b.alive) continue;
+        var _recovered_any = false;
+        for (var f = 0; f < array_length(_b.faefolk); f++) {
+            var _fae = _b.faefolk[f];
+            if (_fae.state == "recovery") {
+                _fae.recovery_turns--;
+                if (_fae.recovery_turns <= 0) {
+                    _fae.state = "set";
+                    _fae.recovery_turns = 0;
+                    _recovered_any = true;
+                }
+            }
+        }
+        if (_recovered_any) {
+            scr_battler_recalc_stats(_b);
+            _b.flash_timer = 10;
+            scr_spawn_status_popup(_b.screen_x, _b.screen_y - 26, "SET!");
+        }
+    }
 }
 function scr_apply_element(_dmg, _element, _target) { return max(0, _dmg); }
 function end_battle() {
