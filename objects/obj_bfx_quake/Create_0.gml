@@ -3,12 +3,14 @@
 target_x = 0; // or set via variable_instance before instance_create
 target_y = 0;
 
-frame = 0;
+frame = -1;
 phase = "telegraph"; // telegraph -> impact -> settle -> done
+
+depth = -200;
 
 // one persistent particle system for this effect instance
 part_sys = part_system_create();
-part_system_depth(part_sys, depth - 1); // draw above ground, below UI
+part_system_depth(part_sys, depth); // draw above ground, below UI
 
 // --- particle types, built once, cached in a script or Create ---
 pt_crack   = part_type_create();

@@ -11,6 +11,7 @@ if (frame == col_start) {
     flash_alpha = 0.3;
     core_playing = true;
     core_frame = 0;
+	scr_battle_cam_shake(5);
 }
 
 // sparks burst during ignition + early sustain

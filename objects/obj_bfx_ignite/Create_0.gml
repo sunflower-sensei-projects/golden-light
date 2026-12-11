@@ -3,10 +3,12 @@
 target_x = x; // set by the caller after instance_create_layer
 target_y = y;
 
-frame = 0;
+frame = -1;
 phase = "telegraph"; // telegraph -> ignition -> sustain -> collapse -> done
 
 flash_alpha = 0;
+
+depth = -200;
 
 // --- particle system for this effect instance ---
 part_sys = part_system_create();

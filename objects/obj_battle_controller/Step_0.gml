@@ -1,6 +1,13 @@
 if (!global.player_battle) exit;
 if (room != rm_battle) exit;
 
+if (hitstop_timer > 0) {
+    hitstop_timer--;
+    scr_battle_cam_update();
+    scr_battle_project_all();
+    exit;
+}
+
 switch (battle_state) {
     case eBattleState.ENTER:
         scr_battle_enter();

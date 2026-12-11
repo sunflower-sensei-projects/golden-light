@@ -4,8 +4,10 @@ target_x = 0; // set by caller
 target_y = 0;
 sky_y = 0;    // set by caller, or default below
 
-frame = 0;
+frame = -1;
 flash_alpha = 0;
+
+depth = -200;
 
 // bolt geometry — generated once per cast so each Spark looks slightly different
 bolt_points = [];

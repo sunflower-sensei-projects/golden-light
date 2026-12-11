@@ -27,7 +27,7 @@ function scr_battle_cam_init() {
     battle_view_h = 540;
     battle_fov    = 38;
     battle_znear  = 8;
-    battle_zfar   = 4000;
+    battle_zfar   = 8000;
 
     // Current spherical camera state (orbiting look point)
     cam_yaw    = -60;
@@ -346,10 +346,9 @@ function scr_battle_stage_ensure_buffers() {
             vb_floor = vertex_create_buffer();
             vertex_begin(vb_floor, vb_format);
 
-            // Outer ground plane (blends smoothly toward horizon)
-            var _outer = 900;
+            // Outer ground plane reaches all the way to the true horizon
+            var _outer = 5000;
             var _c_far = make_color_rgb(52, 68, 56);
-            var _c_mid = make_color_rgb(108, 128, 86);
             scr_vb_add_quad_z(vb_floor, -_outer, -_outer, _outer, _outer, -1.0, _c_far, _c_far, 1);
 
             // Checkerboard tiled inner arena so 3D perspective & orbital motion read immediately
@@ -448,15 +447,14 @@ function scr_battle_stage_draw() {
     draw_rectangle_color(0, 0, _vw, _vh, _sky_top, _sky_top, _sky_bot, _sky_bot, false);
 
     if (sprite_exists(global.battle_bg)) {
-        // Horizontal wrap driven by camera yaw; bottom edge locked to true 3D horizon
         var _norm_yaw  = ((_mgr.cam_yaw mod 360) + 360) mod 360;
         var _scroll_x  = -(_norm_yaw / 360) * _vw * 2;
         var _wrap_x    = ((_scroll_x mod _vw) + _vw) mod _vw;
 
         var _hor_ndc   = dtan(_mgr.cam_pitch) / dtan(_mgr.battle_fov * 0.5);
         var _horizon_y = (0.5 - _hor_ndc * 0.5) * _vh;
-        var _bg_h      = _vh * 0.55;
-        var _bg_top    = _horizon_y - _bg_h + 24;
+        var _bg_h      = _vh * 0.62;
+        var _bg_top    = _horizon_y - _bg_h + 44; // Overlaps behind the far floor edge (zero gap)
 
         draw_sprite_stretched(global.battle_bg, 0, _wrap_x - _vw, _bg_top, _vw, _bg_h);
         draw_sprite_stretched(global.battle_bg, 0, _wrap_x,       _bg_top, _vw, _bg_h);
@@ -535,6 +533,7 @@ function scr_battle_stage_draw() {
             gpu_set_fog(true, c_white, 0, 0);
         }
 
+        var _col = variable_struct_exists(_b, "blend_color") ? _b.blend_color : c_white;
         draw_sprite_ext(
             _spr,
             floor(_b.image_index),
@@ -543,7 +542,7 @@ function scr_battle_stage_draw() {
             _flip * _scale,
             _scale,
             0,
-            c_white,
+            _col,
             1
         );
 

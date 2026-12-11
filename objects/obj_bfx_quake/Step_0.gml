@@ -24,7 +24,7 @@ switch (frame) {
 		shake_amt = 6;
 		flash_alpha = 0.35;
 
-		if (instance_exists(obj_camera)) obj_camera.shake_amount = shake_amt;
+		scr_battle_cam_shake(shake_amt);
         break;
 
     case 40:

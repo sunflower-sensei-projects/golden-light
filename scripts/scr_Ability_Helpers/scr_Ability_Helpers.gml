@@ -353,17 +353,24 @@ function scr_spawn_status_popup(_sx, _sy, _status) {
 }
 
 function scr_status_display_name(_status) {
-	switch (_status) {
-		case "poison": return "PSN";
-		default:       return string_upper(_status);
-	}
+    switch (string_lower(_status)) {
+        case "poison":   return "PSN";
+        case "burn":     return "BRN";
+        case "freeze":   return "FRZ";
+        case "paralyze": return "PAR";
+        case "stun":     return "STN";
+        default:         return string_upper(_status);
+    }
 }
 
 function scr_status_color(_status) {
-	switch (_status) {
-		case "poison": return make_color_rgb(180, 60, 220);
-		default:       return c_white;
-	}
+    switch (string_lower(_status)) {
+        case "poison":   return make_color_rgb(180, 60, 220);
+        case "burn":     return make_color_rgb(255, 115, 55);
+        case "freeze":   return make_color_rgb(110, 215, 255);
+        case "paralyze": return make_color_rgb(255, 230, 80);
+        default:         return c_white;
+    }
 }
 
 function scr_apply_death(_target) {

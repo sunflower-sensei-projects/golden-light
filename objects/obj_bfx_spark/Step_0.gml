@@ -18,7 +18,7 @@ if (frame == strike_start + strike_dur - 1) {
     core_playing = true;
     core_frame = 0;
 
-    if (instance_exists(obj_camera)) obj_camera.shake_amount = 2; // Spark is light, barely any shake
+    scr_battle_cam_shake(4); // Spark is light, barely any shake
 }
 
 if (core_playing) {
