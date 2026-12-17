@@ -1094,11 +1094,19 @@ function scr_build_turn_queue() {
 }
 
 function scr_battle_get_elem_stat(_b, _elem, _is_power) {
+    var _boost = 0;
+    if (_is_power) {
+        _boost += variable_struct_exists(_b, "ele_boost_earth") && string_lower(string(_elem)) == "earth" ? _b.ele_boost_earth : 0;
+        _boost += variable_struct_exists(_b, "ele_boost_fire")  && string_lower(string(_elem)) == "fire"  ? _b.ele_boost_fire  : 0;
+        _boost += variable_struct_exists(_b, "ele_boost_water") && string_lower(string(_elem)) == "water" ? _b.ele_boost_water : 0;
+        _boost += variable_struct_exists(_b, "ele_boost_wind")  && string_lower(string(_elem)) == "wind"  ? _b.ele_boost_wind  : 0;
+    }
+
     switch (string_lower(string(_elem))) {
-        case "earth": return _is_power ? _b.ele_power_earth : _b.ele_resist_earth;
-        case "fire":  return _is_power ? _b.ele_power_fire  : _b.ele_resist_fire;
-        case "water": return _is_power ? _b.ele_power_water : _b.ele_resist_water;
-        case "wind":  return _is_power ? _b.ele_power_wind  : _b.ele_resist_wind;
+        case "earth": return (_is_power ? _b.ele_power_earth : _b.ele_resist_earth) + _boost;
+        case "fire":  return (_is_power ? _b.ele_power_fire  : _b.ele_resist_fire)  + _boost;
+        case "water": return (_is_power ? _b.ele_power_water : _b.ele_resist_water) + _boost;
+        case "wind":  return (_is_power ? _b.ele_power_wind  : _b.ele_resist_wind)  + _boost;
         default:
             return _is_power
                 ? (_b.ele_power_earth + _b.ele_power_fire + _b.ele_power_water + _b.ele_power_wind) * 0.25
@@ -1221,12 +1229,15 @@ function scr_battle_tick_end_of_action_statuses(_actor, _acted_offensively) {
 }
 
 function scr_battle_make_sorcery_tick(_user, _action) {
+    var _is_dc = variable_struct_exists(_action, "doublecast") && _action.doublecast;
     return {
         user: _user,
         spell: _action.spell,
         hit_entries: _action.hit_entries,
         no_falloff: _action.no_falloff,
-        phase: 0, // 0=cast focus, 1=spawn VFX & wait for impact, 2=settle
+        casts_left: _is_dc ? 2 : 1,
+        is_doublecast: _is_dc,
+        phase: 0, // 0=cast focus, 1=spawn VFX & wait for impact, 2=settle / loop doublecast
         t: 0,
         impact_delay: 10,
         started: false,
@@ -1243,9 +1254,12 @@ function scr_battle_make_sorcery_tick(_user, _action) {
             }
 
             var _vp = variable_struct_exists(spell, "vp_cost") ? spell.vp_cost : 0;
-            user.vp_current = max(0, user.vp_current - _vp);
+            var _eff_vp = is_doublecast ? (_vp * 2) : _vp;
+            user.vp_current = max(0, user.vp_current - _eff_vp);
             user.anim_state = "cast";
-            obj_battle_controller.menu_message = user.name + " casts " + spell.name + "!";
+            obj_battle_controller.menu_message = user.name
+                + (is_doublecast ? " doublecasts " : " casts ")
+                + spell.name + "!";
             scr_battle_cam_set_preset(user.is_party ? eBattleCamPreset.PARTY_FOCUS : eBattleCamPreset.ENEMY_FOCUS);
             phase = 0;
             t = 0;
@@ -1326,15 +1340,24 @@ function scr_battle_make_sorcery_tick(_user, _action) {
                         scr_battle_cam_shake(6);
                         scr_battle_hitstop(4);
                     }
+                    casts_left = max(0, casts_left - 1);
                     phase = 2;
                     t = 0;
                 }
                 return false;
             }
 
-            // Phase 2: Let VFX & popups breathe, then tick caster's end-of-action statuses
+            // Phase 2: Run second cast if Doublecast remains, otherwise settle & tick statuses
             t++;
-            if (t >= 34) {
+            var _settle_frames = (casts_left > 0) ? 14 : 34;
+            if (t >= _settle_frames) {
+                if (casts_left > 0) {
+                    user.anim_state = "cast";
+                    obj_battle_controller.menu_message = user.name + " casts " + spell.name + " again!";
+                    phase = 0;
+                    t = 0;
+                    return false;
+                }
                 user.anim_state = "idle";
                 for (var j = 0; j < array_length(hit_entries); j++) {
                     if (hit_entries[j].battler.alive) hit_entries[j].battler.anim_state = "idle";
@@ -1578,8 +1601,11 @@ function scr_battle_make_summon_tick(_user, _action) {
                 t++;
                 if (t >= impact_delay) {
                     var _foes = scr_battle_living(obj_battle_controller.enemy_battlers);
-                    var _pow  = scr_battle_get_elem_stat(user, sm.element, true);
-                    var _base = sm.base_damage + floor(user.hp_max * sm.hp_mult);
+                    var _pow   = scr_battle_get_elem_stat(user, sm.element, true);
+					var _b_dmg = variable_struct_exists(sm, "base_damage") ? sm.base_damage : 0;
+					var _h_mlt = variable_struct_exists(sm, "hp_mult")     ? sm.hp_mult     : 0;
+					var _base  = _b_dmg + floor(user.hp_max * _h_mlt);
+					var _bonus = variable_struct_exists(sm, "summon_bonus") ? sm.summon_bonus : "";
                     var _total_dealt = 0;
 
                     for (var i = 0; i < array_length(_foes); i++) {
@@ -1609,10 +1635,10 @@ function scr_battle_make_summon_tick(_user, _action) {
                     }
 
                     // Apply caster elemental power boost from summon
-                    user.ele_boost_earth += sm.power_boost_earth;
-                    user.ele_boost_fire  += sm.power_boost_fire;
-                    user.ele_boost_water += sm.power_boost_water;
-                    user.ele_boost_wind  += sm.power_boost_wind;
+                    user.ele_boost_earth += variable_struct_exists(sm, "power_boost_earth") ? sm.power_boost_earth : 0;
+					user.ele_boost_fire  += variable_struct_exists(sm, "power_boost_fire")  ? sm.power_boost_fire  : 0;
+					user.ele_boost_water += variable_struct_exists(sm, "power_boost_water") ? sm.power_boost_water : 0;
+					user.ele_boost_wind  += variable_struct_exists(sm, "power_boost_wind")  ? sm.power_boost_wind  : 0;
                     scr_spawn_status_popup(user.screen_x, user.screen_y - 30, sm.element + " UP!");
 
                     scr_battle_cam_shake(10);
