@@ -1,0 +1,12 @@
+{
+  "$GMShader":"",
+  "%Name":"shd_golden_fire_world",
+  "name":"shd_golden_fire_world",
+  "parent":{
+    "name":"Shaders",
+    "path":"folders/Shaders.yy",
+  },
+  "resourceType":"GMShader",
+  "resourceVersion":"2.0",
+  "type":1,
+}
